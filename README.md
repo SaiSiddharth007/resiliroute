@@ -78,3 +78,7 @@ Rebuild the network dataset with `npm run build:network`.
 | `RR_PUBLIC_URL` | Public URL the hourly collector archives driver reports from. |
 
 > ResiliRoute is an advisory tool. Always follow instructions from NDMA, SDMAs, district administration and traffic police. Emergency: **112** · NHAI highway helpline **1033**.
+
+## Documentation
+
+Full technical documentation (architecture, risk model, API, every data source and licence): [`docs/ResiliRoute_Technical_Documentation.pdf`](docs/ResiliRoute_Technical_Documentation.pdf).
