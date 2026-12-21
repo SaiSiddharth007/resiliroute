@@ -30,9 +30,15 @@ export class CorridorGraph {
    */
   route(from, to, costFn, { penalties = new Map() } = {}) {
     const START = '__start', END = '__end';
-    const localMin = (km) => ((km * 1.35) / 38) * 60; // detour factor & ~38 km/h on local roads
-    const startEdges = this.nearestNodes(from, 3).map((x) => ({ to: x.node.id, local: true, min: localMin(x.km), km: x.km }));
-    const endNear = new Map(this.nearestNodes(to, 3).map((x) => [x.node.id, x]));
+    const localMin = (km) => ((km * 1.4) / 28) * 60; // detour factor & ~28 km/h on local roads
+    // Connect only to genuinely nearby nodes, so a virtual "local road" never short-cuts a real corridor.
+    const near = (p) => {
+      const list = this.nearestNodes(p, 3);
+      const d0 = list[0]?.km ?? 0;
+      return list.filter((x) => x.km <= Math.max(12, d0 * 1.6));
+    };
+    const startEdges = near(from).map((x) => ({ to: x.node.id, local: true, min: localMin(x.km), km: x.km }));
+    const endNear = new Map(near(to).map((x) => [x.node.id, x]));
     const directKm = haversineKm(from, to);
     const h = (id) => {
       if (id === END) return 0;

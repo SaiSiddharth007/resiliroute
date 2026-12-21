@@ -24,9 +24,9 @@ export async function offlinePlan({ from, to, vehicle = 'truck', weightT, safety
   const depart = departAt || Date.now();
   const routes = paths.map((p, i) => {
     const coords = g.geometry(p, [from.lon, from.lat], [to.lon, to.lat]);
-    const localKm = (p.startLocalKm + p.endLocalKm) * 1.35;
+    const localKm = (p.startLocalKm + p.endLocalKm) * 1.4;
     const km = p.steps.reduce((s, x) => s + x.link.km, 0) + localKm;
-    const eta = p.steps.reduce((s, x) => s + vehMin(x.link), 0) + (localKm / 30) * 60;
+    const eta = p.steps.reduce((s, x) => s + vehMin(x.link), 0) + (localKm / 28) * 60;
     const segs = p.steps.map((x) => ({ km: x.link.km, risk: risk(x.link) }));
     const totalKm = segs.reduce((s, x) => s + x.km, 0) || 1;
     const score = Math.round((100 * segs.reduce((s, x) => s + x.risk * x.km, 0)) / totalKm * 0.7 + 100 * Math.max(0, ...segs.map((x) => x.risk)) * 0.3);
@@ -34,7 +34,7 @@ export async function offlinePlan({ from, to, vehicle = 'truck', weightT, safety
     const litres = fuelLitres(v, km, ascent, 0);
     // pseudo turn-by-turn: one instruction per corridor link
     const steps = [];
-    let along = p.startLocalKm * 1.35;
+    let along = p.startLocalKm * 1.4;
     p.steps.forEach((x) => {
       const startNode = g.nodes.get(x.dir === 1 ? x.link.a : x.link.b);
       const endNode = g.nodes.get(x.dir === 1 ? x.link.b : x.link.a);
@@ -66,6 +66,8 @@ export async function offlinePlan({ from, to, vehicle = 'truck', weightT, safety
       tags: [],
     };
   });
+  const minKm = Math.min(...routes.map((r) => r.distanceKm));
+  for (let i = routes.length - 1; i > 0; i--) if (routes[i].distanceKm > minKm * 1.8) routes.splice(i, 1);
   const rec = routes.reduce((a, b) => (b.cost < a.cost ? b : a));
   rec.tags.push('recommended');
   routes.reduce((a, b) => (b.etaMin < a.etaMin ? b : a)).tags.push('fastest');
