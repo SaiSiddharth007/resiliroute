@@ -27,7 +27,7 @@ export async function mount(root) {
       <div class="field" style="min-width:280px"><label>Corridor</label><select class="input" id="i-link"></select></div>
     </div>
     <div class="ins-grid">
-      <div class="ins-card full" id="c-heat"><h3>Corridor risk index — daily</h3><div class="cap">Daily peak ResiliRoute risk for every corridor. Backfilled from archived hourly rainfall, then extended every hour by the live collector.</div><div class="body"><div class="empty">Loading history…</div></div></div>
+      <div class="ins-card full" id="c-heat"><h3>Corridor risk index — daily</h3><div class="cap">Daily peak rain-and-terrain risk for every corridor (landslide trigger × terrain, flooding, hill-road exposure). Backfilled from archived hourly rainfall, then extended every hour by the live collector.</div><div class="body"><div class="empty">Loading history…</div></div></div>
       <div class="ins-card" id="c-rain"><h3>Rainfall — last 12 months</h3><div class="cap" id="c-rain-cap">Daily rainfall at the corridor midpoint (Open-Meteo / ERA5).</div><div class="body"><div class="empty">Loading…</div></div></div>
       <div class="ins-card" id="c-clim"><h3>Monsoon calendar</h3><div class="cap">Mean monthly rainfall 2014–2025 (NASA POWER). Darker = wetter months = higher landslide exposure.</div><div class="body"></div></div>
       <div class="ins-card full" id="c-snap"><h3>Recorded live snapshots</h3><div class="cap">Hourly network-wide snapshots stored in the project's open data log — risk and traffic delay as they were observed.</div><div class="body"><div class="empty">Loading…</div></div></div>

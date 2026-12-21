@@ -53,6 +53,13 @@ async function main() {
   // 3 — roll today's maximum into the daily index
   const dailyPath = path.join(dir, 'history/daily.json');
   const daily = await readJson(dailyPath, null);
+  if (daily && daily.basis !== 'rain-terrain') {
+    // one-time fix: earlier live days used the all-hazard risk; restart today's value on the rain/terrain basis
+    const t = new Date(now + 5.5 * 3600e3).toISOString().slice(0, 10);
+    const i = daily.days.indexOf(t);
+    if (i >= 0) for (const id in daily.links) daily.links[id].risk[i] = 0;
+    daily.basis = 'rain-terrain';
+  }
   if (daily) {
     const today = new Date(now + 5.5 * 3600e3).toISOString().slice(0, 10);
     let idx = daily.days.indexOf(today);
@@ -63,7 +70,7 @@ async function main() {
     }
     for (const l of c.links) {
       const d = daily.links[l.id] || (daily.links[l.id] = { risk: daily.days.map(() => 0), rain: daily.days.map(() => 0) });
-      d.risk[idx] = Math.max(d.risk[idx] || 0, l.riskNow);
+      d.risk[idx] = Math.max(d.risk[idx] || 0, l.rainRisk); // same basis as the rainfall backfill
       d.rain[idx] = Math.max(d.rain[idx] || 0, l.rain24past);
     }
     // keep one year

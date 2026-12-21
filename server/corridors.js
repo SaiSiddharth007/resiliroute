@@ -4,7 +4,7 @@ import network from './data/network.js';
 import { cached } from './http.js';
 import { allHazards } from './sources/hazards.js';
 import { weatherForPoints, weatherAt, rainPast, rainNext } from './sources/weather.js';
-import { segmentComponents, corridorStatus, officialScore, REPORT_TYPES, patternCongestion, clamp, imdRainCategory } from '../shared/risk.js';
+import { segmentComponents, corridorStatus, officialScore, REPORT_TYPES, patternCongestion, clamp, imdRainCategory, combineRisk } from '../shared/risk.js';
 import { bboxOf, inBbox, pointInRing, nearestOnLine, haversineKm } from '../shared/geo.js';
 
 function linkTerrain(l) {
@@ -37,7 +37,7 @@ export async function computeCorridors({ hz: hzIn, now = Date.now() } = {}) {
     const crowdScore = reports.reduce((m, r) => Math.max(m, (REPORT_TYPES[r.type]?.risk || 0) * r.confidence), 0);
     const blocked = reports.some((r) => REPORT_TYPES[r.type]?.blocks && r.confidence >= 0.5);
     // weather at the 3 sample points, now and over the next 24 h
-    let riskNow = 0, riskPeak = 0, peakAt = now, rain72 = 0, rain24 = 0, rain24past = 0, maxInt = 0, minVis = null;
+    let riskNow = 0, rainRisk = 0, riskPeak = 0, peakAt = now, rain72 = 0, rain24 = 0, rain24past = 0, maxInt = 0, minVis = null;
     let dominant = null;
     for (const p of l.wx) {
       const s = wx.lookup(p[0], p[1]);
@@ -51,6 +51,7 @@ export async function computeCorridors({ hz: hzIn, now = Date.now() } = {}) {
         maxInt = Math.max(maxInt, w.intensity);
         if (h <= 12 && w.visibility != null) minVis = minVis == null ? w.visibility : Math.min(minVis, w.visibility);
         const { risk, comps } = segmentComponents(w, terrain, { lat: p[1], lon: p[0], time: t, official: offScore, crowd: crowdScore });
+        if (h === 0) rainRisk = Math.max(rainRisk, combineRisk({ landslide: comps.landslide, flood: comps.flood, terrain: comps.terrain }));
         if (h === 0 && risk > riskNow) {
           riskNow = risk;
           dominant = Object.entries(comps).sort((a, b) => b[1] - a[1])[0];
@@ -63,7 +64,7 @@ export async function computeCorridors({ hz: hzIn, now = Date.now() } = {}) {
     const status = corridorStatus(riskNow, riskPeak, blocked);
     out.push({
       id: l.id, a: l.a, b: l.b, label: l.label, refs: l.refs, km: l.km, min: l.min,
-      riskNow: Math.round(riskNow * 100), riskPeak: Math.round(riskPeak * 100), peakAt,
+      riskNow: Math.round(riskNow * 100), rainRisk: Math.round(rainRisk * 100), riskPeak: Math.round(riskPeak * 100), peakAt,
       rain72: Math.round(rain72), rain24: Math.round(rain24), rain24past: Math.round(rain24past), maxIntensity: Math.round(maxInt * 10) / 10, minVis,
       rainCategory: imdRainCategory(rain24).label,
       alerts: activeAlerts.map((a) => ({ id: a.id, event: a.event, severity: a.severity })),
