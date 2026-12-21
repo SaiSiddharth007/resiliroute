@@ -1,6 +1,6 @@
 // GET  /api/mesh?channel=reports|fleet&since=<ms>  — messages since a time
 // POST /api/mesh {channel, messages:[...]}           — publish (validated, rate-limited)
-import { put, list, storageMode } from '../meshstore.js';
+import { put, list, storageStatus } from '../meshstore.js';
 import { send, readJson, handleOptions, queryOf } from '../http.js';
 
 const CHANNELS = new Set(['reports', 'fleet']);
@@ -23,12 +23,12 @@ export default async function handler(req, res) {
       const body = await readJson(req);
       if (!CHANNELS.has(body.channel) || !Array.isArray(body.messages)) return send(res, 400, { error: 'channel and messages[] required' });
       const stored = await put(body.channel, body.messages.slice(0, 40));
-      return send(res, 200, { ok: true, stored, mode: storageMode() });
+      return send(res, 200, { ok: true, stored, mode: storageStatus() });
     }
     const q = queryOf(req);
     if (!CHANNELS.has(q.channel)) return send(res, 400, { error: 'channel must be reports or fleet' });
     const messages = await list(q.channel, Number(q.since) || 0);
-    send(res, 200, { now: Date.now(), mode: storageMode(), messages });
+    send(res, 200, { now: Date.now(), mode: storageStatus(), messages });
   } catch (e) {
     console.error(e);
     send(res, 500, { error: 'Mesh temporarily unavailable.' });

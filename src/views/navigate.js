@@ -319,7 +319,7 @@ export function startNavigation({ route, request, onReplan }) {
     const p = S.pos || { lat: coords[0][1], lon: coords[0][0] };
     const st = store.settings;
     S.deadmanSnoozeUntil = (S.sim ? simClock() : Date.now()) + 120 * 60e3; // no repeat check-ins after an SOS
-    S.sos = await mesh.sos({ lat: p.lat, lon: p.lon, tripId, reason, name: st.driverName, vehicleNo: st.vehicleNo, phone: st.emergencyPhone, routeName: route.name, speed: S.speed, auto });
+    S.sos = await mesh.sos({ lat: p.lat, lon: p.lon, tripId, reason, name: st.driverName, vehicleNo: st.vehicleNo, phone: st.emergencyPhone, routeName: route.name, speed: S.speed, auto, demo: !!S.sim });
     say(auto ? 'S O S sent to the control room with your location.' : 'S O S sent.', { force: true });
     const sms = st.emergencyPhone ? `sms:${st.emergencyPhone}?body=${encodeURIComponent(`SOS from ResiliRoute: ${reason}. My location: https://maps.google.com/?q=${p.lat.toFixed(5)},${p.lon.toFixed(5)}`)}` : null;
     modal((box, close) => {

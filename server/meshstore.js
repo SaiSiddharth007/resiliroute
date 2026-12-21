@@ -1,10 +1,16 @@
 // Driver mesh store — hazard reports, confirmations, trip heartbeats, SOS and acknowledgements.
 //
-// Storage: Upstash/Vercel KV Redis (REST) when KV_REST_API_URL + KV_REST_API_TOKEN are configured;
-// otherwise in-memory "soft state". In soft-state mode every device re-announces its live items
-// (its own reports, current trip heartbeat, unacknowledged SOS) every minute, so state rebuilds
-// itself after a cold start — the same idea as routing protocols' periodic advertisements. Driver
-// reports are also archived hourly to the public history log and re-seeded from it on cold start.
+// Storage: Upstash / Vercel KV Redis (REST) when KV_REST_API_URL + KV_REST_API_TOKEN are configured.
+// Memory is a write-through copy: polls are answered from it, and Redis is only asked for a small
+// version counter every few seconds, so a control-room screen left open stays inside the free plan's
+// monthly command budget. If Redis is unreachable or over quota, messages are still accepted and
+// served from memory, and the devices' one-minute re-announcements write them to Redis once it is back.
+//
+// Without Redis the same memory copy runs as "soft state": devices re-announce their live items every
+// minute, and driver reports are re-seeded from the hourly public archive after a cold start.
+//
+// Live windows: reports 72 h, trips/SOS 24 h. SOS and acknowledgements are additionally kept in a
+// permanent Redis log (rr:sos-log) that no public endpoint exposes.
 import { fetchJSON, cached, invalidate } from './http.js';
 import { RAW_BASE } from './config.js';
 import { NER_BBOX, inBbox } from '../shared/geo.js';
@@ -49,7 +55,7 @@ export function clean(channel, m, now = Date.now()) {
     if (m.kind === 'sos') {
       const lat = num(m.lat), lon = num(m.lon);
       if (lat == null || lon == null) return null;
-      return { v: 1, kind: 'sos', id: id(m.id), tripId: id(m.tripId), lat, lon, reason: str(m.reason, 80), name: str(m.name, 40), vehicleNo: str(m.vehicleNo, 20), phone: str(m.phone, 16), routeName: str(m.routeName, 80), speed: num(m.speed), auto: !!m.auto, by, t, _id: `sos-${id(m.id)}` };
+      return { v: 1, kind: 'sos', id: id(m.id), tripId: id(m.tripId), lat, lon, reason: str(m.reason, 80), name: str(m.name, 40), vehicleNo: str(m.vehicleNo, 20), phone: str(m.phone, 16), routeName: str(m.routeName, 80), speed: num(m.speed), auto: !!m.auto, demo: !!m.demo, by, t, _id: `sos-${id(m.id)}` };
     }
     if (m.kind === 'ack') return { v: 1, kind: 'ack', ref: id(m.ref), by, t, _id: `ack-${id(m.ref)}` };
   }
@@ -69,59 +75,105 @@ async function seed() {
 }
 function prune(channel, now) {
   const map = mem[channel];
-  for (const [k, m] of map) if (now - m.t > TTL[channel]) map.delete(k);
+  for (const [k, m] of map) if (now - m.t > TTL[channel]) { map.delete(k); saved[channel].delete(k); }
   if (map.size > MAX[channel]) [...map.keys()].slice(0, map.size - MAX[channel]).forEach((k) => map.delete(k));
 }
 
 // ——— Redis (Upstash REST) ———
+const SYNC_MS = { reports: 30e3, fleet: 12e3 };
+const sync = { reports: { at: 0, version: null, busy: null }, fleet: { at: 0, version: null, busy: null } };
+const saved = { reports: new Map(), fleet: new Map() }; // _id → t known to be in Redis
+let lastError = null;
+
 async function redis(commands) {
-  const res = await fetch(`${KV_URL()}/pipeline`, { method: 'POST', headers: { Authorization: `Bearer ${KV_TOKEN()}`, 'Content-Type': 'application/json' }, body: JSON.stringify(commands) });
-  if (!res.ok) throw new Error(`kv ${res.status}`);
-  return res.json();
+  const res = await fetch(`${KV_URL()}/pipeline`, {
+    method: 'POST', headers: { Authorization: `Bearer ${KV_TOKEN()}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(commands), signal: AbortSignal.timeout(4000),
+  });
+  if (!res.ok) throw new Error(`redis ${res.status}`);
+  const out = await res.json();
+  const bad = out.find((r) => r.error);
+  if (bad) throw new Error(`redis: ${bad.error}`);
+  lastError = null;
+  return out.map((r) => r.result);
 }
+
+/** Pull changes other instances made. One GET per interval; the full read only when something changed. */
+async function pull(channel) {
+  const st = sync[channel];
+  if (Date.now() - st.at < SYNC_MS[channel]) return;
+  st.busy ||= (async () => {
+    try {
+      const [version] = await redis([['GET', `rr:${channel}:v`]]);
+      if (st.version === null || version !== st.version) {
+        const [flat] = await redis([['HGETALL', `rr:${channel}`]]);
+        const now = Date.now(), expired = [];
+        for (let i = 0; i < (flat?.length || 0); i += 2) {
+          let m;
+          try { m = JSON.parse(flat[i + 1]); } catch { expired.push(flat[i]); continue; }
+          if (now - m.t > TTL[channel]) { expired.push(flat[i]); saved[channel].delete(flat[i]); continue; }
+          saved[channel].set(m._id, m.t);
+          const cur = mem[channel].get(m._id);
+          if (!cur || cur.t < m.t) mem[channel].set(m._id, m);
+        }
+        if (expired.length) await redis([['HDEL', `rr:${channel}`, ...expired]]);
+        st.version = version;
+      }
+    } catch (e) {
+      lastError = e.message;
+      console.error('mesh pull', channel, e.message);
+    } finally {
+      st.at = Date.now();
+      st.busy = null;
+    }
+  })();
+  await st.busy;
+}
+
+async function push(channel, messages) {
+  const items = messages.flatMap((m) => [m._id, JSON.stringify(m)]);
+  const cmds = [['HSET', `rr:${channel}`, ...items], ['INCR', `rr:${channel}:v`]];
+  const log = messages.filter((m) => m.kind === 'sos' || m.kind === 'ack').flatMap((m) => [m._id, JSON.stringify(m)]);
+  if (log.length) cmds.push(['HSET', 'rr:sos-log', ...log]);
+  try {
+    await redis(cmds);
+    for (const m of messages) saved[channel].set(m._id, m.t);
+  } catch (e) {
+    lastError = e.message; // kept in memory; the next re-announcement retries the write
+    console.error('mesh push', channel, e.message);
+  }
+}
+
+const ready = (channel) => (storageMode() === 'redis' ? pull(channel) : seed());
+
+/** Storage state for /api/health: 'redis', 'memory', or 'redis-unavailable' while running on the fallback. */
+export const storageStatus = () => (storageMode() === 'redis' && lastError ? 'redis-unavailable' : storageMode());
 
 export async function put(channel, messages) {
   const now = Date.now();
   const ok = messages.map((m) => clean(channel, m, now)).filter(Boolean);
   if (!ok.length) return 0;
-  invalidate(`mesh:${channel}`);
-  invalidate('mesh');
-  if (storageMode() === 'redis') {
-    const key = `rr:${channel}`;
-    const cmds = [];
-    for (const m of ok) {
-      cmds.push(['HSET', `${key}:items`, m._id, JSON.stringify(m)]);
-      cmds.push(['ZADD', `${key}:idx`, String(m.t), m._id]);
-    }
-    cmds.push(['ZRANGEBYSCORE', `${key}:idx`, '-inf', String(now - TTL[channel])]);
-    const out = await redis(cmds);
-    const expired = out.at(-1)?.result || [];
-    if (expired.length) await redis([['ZREM', `${key}:idx`, ...expired], ['HDEL', `${key}:items`, ...expired]]);
-  } else {
-    await seed();
-    for (const m of ok) {
-      const prev = mem[channel].get(m._id);
-      if (!prev || prev.t <= m.t) mem[channel].set(m._id, m);
-    }
-    prune(channel, now);
+  await ready(channel);
+  const changed = [];
+  for (const m of ok) {
+    const prev = mem[channel].get(m._id);
+    if (prev && prev.t > m.t) continue;
+    // rx = when the server first received this version. Readers filter on it, so a message queued
+    // offline for hours still reaches screens that were already open when it finally arrived.
+    const next = prev && prev.t === m.t ? prev : { ...m, rx: now };
+    if (next !== prev) mem[channel].set(m._id, next);
+    if (storageMode() === 'redis' && saved[channel].get(m._id) !== next.t) changed.push(next);
   }
+  prune(channel, now);
+  invalidate(`mesh:${channel}`);
+  if (changed.length) await push(channel, changed);
   return ok.length;
 }
 
 export async function list(channel, sinceMs = 0) {
-  const now = Date.now();
-  const since = Math.max(sinceMs || 0, now - TTL[channel]);
-  if (storageMode() === 'redis') {
-    const key = `rr:${channel}`;
-    const [ids] = await redis([['ZRANGEBYSCORE', `${key}:idx`, String(since), '+inf']]);
-    const list = ids.result || [];
-    if (!list.length) return [];
-    const [vals] = await redis([['HMGET', `${key}:items`, ...list]]);
-    return (vals.result || []).filter(Boolean).map((s) => JSON.parse(s));
-  }
-  await seed();
-  prune(channel, now);
-  return [...mem[channel].values()].filter((m) => m.t >= since).sort((a, b) => a.t - b.t);
+  await ready(channel);
+  prune(channel, Date.now());
+  return [...mem[channel].values()].filter((m) => (m.rx || m.t) >= (sinceMs || 0)).sort((a, b) => a.t - b.t);
 }
 
 /** Cached read for hazard folding (keeps API fast under load). */

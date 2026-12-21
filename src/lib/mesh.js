@@ -79,21 +79,21 @@ export const mesh = {
     forget((p) => p.kind === 'heartbeat' && p.tripId === tripId);
     return send('fleet', { v: 1, kind: 'end', tripId, reason, by: store.device, t: Date.now() });
   },
-  async sos({ lat, lon, tripId, reason, name, vehicleNo, phone, routeName, speed, auto }) {
-    const payload = { v: 1, kind: 'sos', id: uid(), tripId, lat, lon, reason, name, vehicleNo, phone, routeName, speed, auto: !!auto, by: store.device, t: Date.now() };
+  async sos({ lat, lon, tripId, reason, name, vehicleNo, phone, routeName, speed, auto, demo }) {
+    const payload = { v: 1, kind: 'sos', id: uid(), tripId, lat, lon, reason, name, vehicleNo, phone, routeName, speed, auto: !!auto, demo: !!demo, by: store.device, t: Date.now() };
     await send('fleet', payload);
     return payload;
   },
   ack(sosId) { return send('fleet', { v: 1, kind: 'ack', ref: sosId, by: store.device, t: Date.now() }); },
 
   /** Poll a channel for new messages. Returns an unsubscribe function. */
-  subscribe(channel, onMsg, { sinceMs = Date.now() - 12 * 3600e3, every = 6000 } = {}) {
+  subscribe(channel, onMsg, { sinceMs = Date.now() - 12 * 3600e3, every = 6000, background = false } = {}) {
     let since = sinceMs, stopped = false, timer;
     const seen = new Map();
     const tick = async () => {
       if (stopped) return;
       try {
-        if (navigator.onLine && document.visibilityState !== 'hidden') {
+        if (navigator.onLine && (background || document.visibilityState !== 'hidden')) {
           const res = await fetch(`/api/mesh?channel=${channel}&since=${since}`);
           const d = await res.json();
           for (const m of d.messages || []) {

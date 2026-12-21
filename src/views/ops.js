@@ -118,7 +118,7 @@ export async function mount(root) {
     } else if (m.kind === 'sos') {
       if (!S.sos.has(m.id)) {
         S.sos.set(m.id, m);
-        if (Date.now() - m.t < 10 * 60e3 && alive) {
+        if (Date.now() - (m.rx || m.t) < 10 * 60e3 && alive) {
           toast(`SOS — ${m.vehicleNo || m.name || 'driver'}: ${m.reason}`, { type: 'err', ms: 10000 });
           try { navigator.vibrate?.([300, 150, 300]); } catch {}
           if (S.sound) beep();
@@ -134,7 +134,7 @@ export async function mount(root) {
     fleetPending = true;
     requestAnimationFrame(() => { fleetPending = false; paintFleet(); });
   }
-  const unsub = mesh.subscribe('fleet', onFleet, { every: 5000 });
+  const unsub = mesh.subscribe('fleet', onFleet, { every: 5000, background: true });
 
   function tripState(t) {
     if (t.ended) return 'ended';
@@ -204,7 +204,7 @@ export async function mount(root) {
     if (!s) return;
     map.flyTo({ center: [s.lon, s.lat], zoom: 12 });
     const acked = S.acks.has(s.id);
-    const pop = new Popup({ offset: 16 }).setLngLat([s.lon, s.lat]).setHTML(`<div class="pop"><div class="k" style="color:var(--sev)">SOS${s.auto ? ' · dead-man switch' : ''} · ${ago(s.t)}</div>
+    const pop = new Popup({ offset: 16 }).setLngLat([s.lon, s.lat]).setHTML(`<div class="pop"><div class="k" style="color:var(--sev)">SOS${s.demo ? ' · demo drive' : ''}${s.auto ? ' · dead-man switch' : ''} · ${ago(s.t)}</div>
       <div class="t">${esc(s.reason)}</div>
       <div class="d">${esc(s.vehicleNo || '')} ${esc(s.name || '')}<br>${esc(s.routeName || '')}<br>${s.lat.toFixed(5)}, ${s.lon.toFixed(5)}${s.phone ? `<br>Contact: <a href="tel:${esc(s.phone)}">${esc(s.phone)}</a>` : ''}</div>
       <div class="row">${acked ? '<span class="badge badge-low">Acknowledged</span>' : '<button class="btn btn-sm btn-danger" data-ack>Acknowledge</button>'}<a class="btn btn-sm" target="_blank" rel="noopener" href="https://www.google.com/maps?q=${s.lat},${s.lon}">Maps ${icon('ext', 'icon-sm')}</a></div></div>`).addTo(map);
@@ -244,7 +244,7 @@ export async function mount(root) {
     const el = $('#obody', root);
     if (S.tab === 'feed') {
       const items = [];
-      for (const s of S.sos.values()) items.push({ t: s.t, html: feedRow('siren', '#9b1c1c', `SOS — ${s.reason}`, `${s.vehicleNo || s.name || 'Driver'} · ${s.lat.toFixed(4)}, ${s.lon.toFixed(4)}${S.acks.has(s.id) ? ' · acknowledged' : ''}`, s.t, `sos:${s.id}`) });
+      for (const s of S.sos.values()) items.push({ t: s.t, html: feedRow('siren', '#9b1c1c', `${s.demo ? 'Demo SOS' : 'SOS'} — ${s.reason}`, `${s.vehicleNo || s.name || 'Driver'} · ${s.lat.toFixed(4)}, ${s.lon.toFixed(4)}${S.acks.has(s.id) ? ' · acknowledged' : ''}`, s.t, `sos:${s.id}`) });
       for (const a of S.hz?.official || []) items.push({ t: a.published, html: feedRow('megaphone', SEV_COLOR[a.severity] || '#6f7d86', `${a.event} · ${a.severity}`, `${a.sender} — ${a.headline}`, a.published, `alert:${a.id}`) });
       for (const r of S.hz?.crowd || []) items.push({ t: r.lastSeen, html: feedRow(REPORT_ICON[r.type], REPORT_TYPES[r.type].color, `${REPORT_TYPES[r.type].label}${r.road ? ' · ' + r.road : ''}`, `Driver report · ${r.confirmations} confirmation${r.confirmations > 1 ? 's' : ''} · ${Math.round(r.confidence * 100)}%${r.note ? ' — ' + r.note : ''}`, r.lastSeen, `ll:${r.lon},${r.lat}`) });
       for (const e of [...(S.hz?.eonet || []), ...(S.hz?.gdacs || [])]) items.push({ t: e.published, html: feedRow('earth', '#2f6f9f', `${e.event}`, `${e.source} — ${e.headline}`, e.published, `ll:${e.lon},${e.lat}`) });
