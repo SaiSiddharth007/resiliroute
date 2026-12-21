@@ -1,0 +1,9 @@
+node_modules
+dist
+.vercel
+.env*
+.DS_Store
+*.log
+scripts/.cache-network.json
+scripts/.bridges-overpass.json
+.claude/

@@ -1,0 +1,567 @@
+import { icon, maneuverIcon, REPORT_ICON } from '../lib/icons.js';
+import { api, loadNetwork } from '../lib/api.js';
+import { store } from '../lib/store.js';
+import { attachPlaceInput } from '../lib/placeInput.js';
+import { fmtDur, fmtKm, fmtTime, fmtDayTime, inr, esc, ago, riskHex, riskId } from '../lib/format.js';
+import { toast, $, $$ } from '../lib/ui.js';
+import { profileChart, bindProfileHover, advisorChart } from '../lib/charts.js';
+import { offlinePlan } from '../lib/offline.js';
+import { openReport } from '../lib/report.js';
+import { reverse } from '../lib/geocode.js';
+import {
+  createMap, installCorridors, corridorFeatures, setData, fc, addLayer, installAlerts, alertFeatures, installRadar, installTraffic,
+  setVisible, lineBounds, Marker, Popup, RISK_COLOR,
+} from '../map/map.js';
+import { HazardLayer } from '../map/markers.js';
+import { VEHICLES, CARGO, REPORT_TYPES } from '../../shared/risk.js';
+import { QUICK_TRIPS, NODE_BY_ID } from '../../shared/places.js';
+import { decodePolyline, cumulativeKm, pointAtKm } from '../../shared/geo.js';
+
+const TAG_LABEL = { recommended: ['Recommended', 'badge-forest'], fastest: ['Fastest', 'badge-neutral'], safest: ['Safest', 'badge-low'], blocked: ['Blocked', 'badge-severe'], 'bridge-limit': ['Bridge limit', 'badge-high'] };
+const ROUTE_TINT = ['#e05d3c', '#2f6f9f', '#7a4fa0', '#a0783a'];
+
+function parsePlace(s) {
+  if (!s) return null;
+  const [lat, lon, ...rest] = s.split(',');
+  const p = { lat: +lat, lon: +lon, label: rest.join(',') || 'Pinned location' };
+  return Number.isFinite(p.lat) && Number.isFinite(p.lon) ? p : null;
+}
+const placeParam = (p) => `${p.lat.toFixed(5)},${p.lon.toFixed(5)},${p.label}`;
+
+export async function mount(root, params) {
+  const S = {
+    from: parsePlace(params.get('from')),
+    to: parsePlace(params.get('to')),
+    vehicle: params.get('v') || store.settings.vehicle,
+    weightT: +(params.get('w') || store.settings.weightT),
+    cargo: params.get('c') || store.settings.cargo,
+    safety: store.settings.safety,
+    departMode: 'now',
+    departAt: null,
+    result: null,
+    sel: 0,
+    tab: 'overview',
+    layers: { corridors: true, alerts: true, reports: true, radar: false, traffic: false, bridges: true },
+  };
+  if (!VEHICLES[S.vehicle]) S.vehicle = 'truck';
+
+  root.innerHTML = `
+  <div class="app-shell" id="shell">
+    <aside class="panel">
+      <div class="panel-scroll" id="pscroll"></div>
+      <div class="panel-actions" id="pactions" style="display:none"></div>
+    </aside>
+    <div class="map-stage">
+      <div class="map" id="pmap"></div>
+      <div class="map-tools">
+        <button class="tool" id="t-layers" title="Map layers">${icon('layers')}</button>
+        <button class="tool" id="t-locate" title="My location">${icon('locate')}</button>
+        <button class="tool" id="t-report" title="Report a hazard at my location" style="color:var(--coral)">${icon('report')}</button>
+      </div>
+      <div id="banner"></div>
+    </div>
+  </div>`;
+  const scroll = $('#pscroll', root);
+  const actions = $('#pactions', root);
+  const map = createMap($('#pmap', root), { padding: 40 });
+  const hzLayer = new HazardLayer(map, { onChange: () => refreshHazards(true) });
+  let net = null, hz = null, status = null, odMarkers = [], bridgeMarkers = [], alive = true, meMarker = null;
+
+  // ——— data ———
+  async function refreshHazards(fresh = false) {
+    hz = await api.hazards(fresh).catch(() => hz);
+    if (!alive || !hz) return;
+    await map.ready;
+    setData(map, 'alerts', alertFeatures(hz.official));
+    hzLayer.set(hz);
+  }
+  (async () => {
+    [net, status] = await Promise.all([loadNetwork().catch(() => null), api.corridors().catch(() => null)]);
+    await map.ready;
+    if (!alive) return;
+    installAlerts(map);
+    installCorridors(map);
+    map.setPaintProperty('corridors', 'line-opacity', 0.55);
+    if (net) setData(map, 'corridors', corridorFeatures(net, status));
+    installTraffic(map);
+    installRoutesLayers();
+    refreshHazards();
+    api.traffic().then((t) => { S.trafficProvider = t.provider; }).catch(() => {});
+  })();
+  const hzTimer = setInterval(() => refreshHazards(), 90e3);
+
+  function installRoutesLayers() {
+    setData(map, 'alts', fc());
+    setData(map, 'sel', fc());
+    setData(map, 'bridges', fc());
+    addLayer(map, { id: 'alts-casing', type: 'line', source: 'alts', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#ffffff', 'line-width': 8, 'line-opacity': 0.9 } });
+    addLayer(map, { id: 'alts', type: 'line', source: 'alts', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#6b7a99', 'line-width': 5, 'line-opacity': 0.85 } });
+    addLayer(map, { id: 'sel-glow', type: 'line', source: 'sel', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#0f1f17', 'line-width': 16, 'line-opacity': 0.22, 'line-blur': 6 } });
+    addLayer(map, { id: 'sel-casing', type: 'line', source: 'sel', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#ffffff', 'line-width': 10 } });
+    addLayer(map, { id: 'sel', type: 'line', source: 'sel', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': RISK_COLOR, 'line-width': 6 } });
+    addLayer(map, { id: 'bridges', type: 'circle', source: 'bridges', minzoom: 8, paint: { 'circle-radius': 3.5, 'circle-color': ['case', ['get', 'limit'], '#9b1c1c', '#ffffff'], 'circle-stroke-color': '#7a4fa0', 'circle-stroke-width': 1.5 } });
+    map.on('click', 'alts', (e) => {
+      const id = e.features[0]?.properties?.id;
+      const i = S.result?.routes.findIndex((r) => r.id === id);
+      if (i >= 0) selectRoute(i);
+    });
+    map.on('mouseenter', 'alts', () => (map.getCanvas().style.cursor = 'pointer'));
+    map.on('mouseleave', 'alts', () => (map.getCanvas().style.cursor = ''));
+    map.on('click', 'alerts-fill', (e) => {
+      if (map.queryRenderedFeatures(e.point, { layers: ['alts', 'sel'] }).length) return;
+      const p = e.features[0].properties;
+      new Popup({ offset: 6 }).setLngLat(e.lngLat).setHTML(`<div class="pop"><div class="k">${esc(p.sender || 'Official alert')} · ${esc(p.severity)}</div><div class="t">${esc(p.event)}</div><div class="d">${esc(p.headline)}</div></div>`).addTo(map);
+    });
+    map.on('contextmenu', (e) => pinMenu(e.lngLat));
+    map.on('click', (e) => {
+      if (S.result) return;
+      const hits = map.queryRenderedFeatures(e.point, { layers: ['alerts-fill'].filter((l) => map.getLayer(l)) });
+      if (!hits.length) pinMenu(e.lngLat);
+    });
+  }
+
+  function pinMenu(ll) {
+    const pop = new Popup({ offset: 6 }).setLngLat(ll).setHTML(`<div class="pop"><div class="k">${ll.lat.toFixed(4)}, ${ll.lng.toFixed(4)}</div><div class="row" style="flex-wrap:wrap;margin-top:8px"><button class="btn btn-sm" data-p="from">Start here</button><button class="btn btn-sm" data-p="to">Go here</button><button class="btn btn-sm" data-p="report">${icon('report', 'icon-sm')} Report</button></div></div>`).addTo(map);
+    pop.getElement().querySelectorAll('[data-p]').forEach((b) => b.addEventListener('click', async () => {
+      pop.remove();
+      if (b.dataset.p === 'report') return openReport({ lat: ll.lat, lon: ll.lng, onDone: () => setTimeout(() => refreshHazards(true), 1500) });
+      const label = (await reverse(ll.lat, ll.lng)) || 'Pinned location';
+      S[b.dataset.p] = { lat: ll.lat, lon: ll.lng, label };
+      S.result = null;
+      renderForm();
+      drawOD();
+    }));
+  }
+
+  // ——— form ———
+  function renderForm() {
+    clearRoutes();
+    actions.style.display = 'none';
+    const recents = store.recents();
+    const v = VEHICLES[S.vehicle];
+    scroll.innerHTML = `
+      <div class="panel-section">
+        <div class="row" style="justify-content:space-between;margin-bottom:14px">
+          <div><div class="eyebrow">Plan a route</div><h3 style="font-size:20px;margin-top:4px">Where are you headed?</h3></div>
+          ${navigator.onLine ? '' : `<span class="badge badge-moderate">${icon('offline', 'icon-sm')} Offline</span>`}
+        </div>
+        <form class="planner-form" id="pform" autocomplete="off">
+          <div class="od">
+            <div class="od-row from"><span class="pin"></span><input id="f-from" placeholder="Start — town, landmark or GPS" value="${esc(S.from?.label || '')}"></div>
+            <div class="od-row to"><span class="pin"></span><input id="f-to" placeholder="Destination" value="${esc(S.to?.label || '')}"></div>
+            <button type="button" class="btn btn-icon btn-sm od-swap" id="swap" title="Swap">${icon('swap', 'icon-sm')}</button>
+          </div>
+          <div class="grid-2">
+            <div class="field"><label>Vehicle</label><select class="input" id="f-veh">${Object.values(VEHICLES).map((x) => `<option value="${x.id}" ${x.id === S.vehicle ? 'selected' : ''}>${x.label}</option>`).join('')}</select></div>
+            <div class="field"><label>Gross weight (t)</label><input class="input num" type="number" id="f-wt" min="0.5" max="60" step="0.5" value="${S.weightT}"></div>
+          </div>
+          <div class="grid-2">
+            <div class="field"><label>Cargo</label><select class="input" id="f-cargo">${Object.values(CARGO).map((x) => `<option value="${x.id}" ${x.id === S.cargo ? 'selected' : ''}>${x.label}</option>`).join('')}</select></div>
+            <div class="field"><label>Departure</label><select class="input" id="f-dep"><option value="now">Leave now</option><option value="later" ${S.departMode === 'later' ? 'selected' : ''}>Leave later…</option></select></div>
+          </div>
+          <div class="field" id="f-when-wrap" style="${S.departMode === 'later' ? '' : 'display:none'}"><label>Departure time (next 48 h)</label><input class="input" type="datetime-local" id="f-when"></div>
+          <div class="field" style="margin-top:4px">
+            <label>Priority</label>
+            <input type="range" class="slider" id="f-safety" min="0" max="1" step="0.05" value="${S.safety}">
+            <div class="slider-row"><span>Fastest</span><span>Balanced</span><span>Safest</span></div>
+          </div>
+          <details class="more"><summary>${icon('chevronDown', 'icon-sm')} More options</summary>
+            <div class="grid-2" style="margin-top:10px">
+              <div class="field"><label>Diesel price ₹/L</label><input class="input num" type="number" id="f-fuel" min="40" max="200" step="0.5" value="${store.settings.fuelPrice}"></div>
+              <div class="field"><label>Cargo window (h)</label><input class="input num" type="number" id="f-clock" min="1" max="240" placeholder="${CARGO[S.cargo].clockH || '—'}"></div>
+            </div>
+          </details>
+          <button class="btn btn-primary btn-lg" type="submit" style="margin-top:6px">${icon('route', 'icon-sm')} Find resilient routes</button>
+        </form>
+      </div>
+      <div class="panel-section">
+        <div class="label" style="margin-bottom:10px">Popular runs</div>
+        <div class="row-wrap">${QUICK_TRIPS.map(([a, b]) => `<button class="chip" data-q="${a}-${b}">${NODE_BY_ID[a].name} → ${NODE_BY_ID[b].name}</button>`).join('')}</div>
+      </div>
+      ${recents.length ? `<div class="panel-section"><div class="label" style="margin-bottom:6px">Recent</div>${recents.map((t, i) => `<div class="list-item" style="cursor:pointer" data-r="${i}"><span class="km">${icon('clock', 'icon-sm')}</span><div style="flex:1"><div class="t">${esc(t.from.label)} → ${esc(t.to.label)}</div><div class="d">${esc(VEHICLES[t.vehicle]?.label || '')} · ${ago(t.at)}</div></div>${icon('chevronRight', 'icon-sm')}</div>`).join('')}</div>` : ''}
+      <div class="panel-section" style="border-bottom:0">
+        <div class="adv info">${icon('info')}<div>Tip: right-click (or long-press) the map to start, end or report a hazard at any point. Everything here works without an account.</div></div>
+      </div>`;
+    attachPlaceInput($('#f-from', scroll), { onSelect: (p) => { S.from = p; drawOD(); } });
+    attachPlaceInput($('#f-to', scroll), { onSelect: (p) => { S.to = p; drawOD(); } });
+    $('#swap', scroll).addEventListener('click', () => { [S.from, S.to] = [S.to, S.from]; renderForm(); drawOD(); });
+    $('#f-veh', scroll).addEventListener('change', (e) => { S.vehicle = e.target.value; S.weightT = VEHICLES[S.vehicle].gvw; $('#f-wt', scroll).value = S.weightT; });
+    $('#f-wt', scroll).addEventListener('change', (e) => (S.weightT = +e.target.value));
+    $('#f-cargo', scroll).addEventListener('change', (e) => { S.cargo = e.target.value; $('#f-clock', scroll).placeholder = CARGO[S.cargo].clockH || '—'; });
+    $('#f-safety', scroll).addEventListener('input', (e) => (S.safety = +e.target.value));
+    const when = $('#f-when', scroll);
+    const pad = (n) => String(n).padStart(2, '0');
+    const local = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    when.min = local(new Date());
+    when.max = local(new Date(Date.now() + 48 * 3600e3));
+    when.value = local(new Date(S.departAt || Date.now() + 3 * 3600e3));
+    $('#f-dep', scroll).addEventListener('change', (e) => { S.departMode = e.target.value; $('#f-when-wrap', scroll).style.display = S.departMode === 'later' ? '' : 'none'; });
+    $$('[data-q]', scroll).forEach((b) => b.addEventListener('click', () => {
+      const [a, z] = b.dataset.q.split('-').map((id) => NODE_BY_ID[id]);
+      S.from = { label: a.name, lat: a.lat, lon: a.lon };
+      S.to = { label: z.name, lat: z.lat, lon: z.lon };
+      plan();
+    }));
+    $$('[data-r]', scroll).forEach((el) => el.addEventListener('click', () => {
+      const t = recents[+el.dataset.r];
+      Object.assign(S, { from: t.from, to: t.to, vehicle: t.vehicle, weightT: t.weightT, cargo: t.cargo });
+      plan();
+    }));
+    $('#pform', scroll).addEventListener('submit', (e) => {
+      e.preventDefault();
+      S.departAt = S.departMode === 'later' ? new Date(when.value).getTime() : null;
+      S.fuelPrice = +$('#f-fuel', scroll).value || 92;
+      S.clockH = +$('#f-clock', scroll).value || null;
+      store.saveSettings({ vehicle: S.vehicle, weightT: S.weightT, cargo: S.cargo, safety: S.safety, fuelPrice: S.fuelPrice });
+      plan();
+    });
+  }
+
+  function drawOD() {
+    odMarkers.forEach((m) => m.remove());
+    odMarkers = [];
+    for (const k of ['from', 'to']) {
+      const p = S[k];
+      if (!p) continue;
+      const el = document.createElement('div');
+      el.className = 'od-marker' + (k === 'to' ? ' to' : '');
+      odMarkers.push(new Marker({ element: el }).setLngLat([p.lon, p.lat]).addTo(map));
+    }
+    if (S.from && S.to && !S.result) map.fitBounds(lineBounds([[S.from.lon, S.from.lat], [S.to.lon, S.to.lat]]), { padding: 80, maxZoom: 9, duration: 600 });
+    else if (S.from && !S.to) map.flyTo({ center: [S.from.lon, S.from.lat], zoom: 8 });
+  }
+
+  // ——— planning ———
+  async function plan() {
+    if (!S.from || !S.to) return toast('Choose a start and a destination.', { type: 'err' });
+    drawOD();
+    history.replaceState({}, '', `/plan?${new URLSearchParams({ from: placeParam(S.from), to: placeParam(S.to), v: S.vehicle, w: S.weightT, c: S.cargo })}`);
+    const stepsTxt = ['Finding road corridors (OSM + A*)', 'Profiling terrain, gradients & bridges', 'Timing weather along the route', 'Checking official alerts & driver reports', 'Ranking by time and risk'];
+    scroll.innerHTML = `<div class="panel-section"><div class="eyebrow">Planning</div><h3 style="font-size:19px;margin:6px 0 14px">${esc(S.from.label)} → ${esc(S.to.label)}</h3><div class="loading-steps">${stepsTxt.map((t, i) => `<div class="ls ${i === 0 ? 'on' : ''}"><span class="b"></span>${t}</div>`).join('')}</div></div>`;
+    let k = 0;
+    const tick = setInterval(() => {
+      const ls = $$('.ls', scroll);
+      if (k < ls.length - 1) { ls[k].className = 'ls done'; ls[k].querySelector('.b').innerHTML = icon('check', 'icon-sm'); k++; ls[k].className = 'ls on'; }
+    }, 1300);
+    const body = { from: S.from, to: S.to, vehicle: S.vehicle, weightT: S.weightT, cargo: S.cargo, safety: S.safety, fuelPrice: S.fuelPrice || store.settings.fuelPrice, clockH: S.clockH || undefined, departAt: S.departAt ? new Date(S.departAt).toISOString() : undefined };
+    let result;
+    try {
+      if (!navigator.onLine) throw Object.assign(new Error('offline'), { offline: true });
+      result = await api.route(body);
+    } catch (e) {
+      if (e.status && e.status < 500) {
+        clearInterval(tick);
+        toast(e.message, { type: 'err', ms: 6000 });
+        return renderForm();
+      }
+      try {
+        result = await offlinePlan({ ...body, departAt: S.departAt });
+        toast(e.offline ? 'Offline — planned on your device with the last known risk.' : 'Live planner unreachable — showing an on-device estimate.', { ms: 5000 });
+      } catch (e2) {
+        clearInterval(tick);
+        toast(e2.message || 'Could not plan this trip.', { type: 'err' });
+        return renderForm();
+      }
+    }
+    clearInterval(tick);
+    if (!alive) return;
+    for (const r of result.routes) r.coords ||= decodePolyline(r.geometry);
+    S.result = result;
+    S.sel = 0;
+    S.tab = 'overview';
+    store.addRecent({ from: S.from, to: S.to, vehicle: S.vehicle, weightT: S.weightT, cargo: S.cargo });
+    renderResults();
+    drawRoutes();
+  }
+
+  // ——— results ———
+  function renderResults() {
+    const R = S.result;
+    const sel = R.routes[S.sel];
+    const v = VEHICLES[R.request.vehicle];
+    scroll.innerHTML = `
+      <div class="panel-section" style="padding-bottom:14px">
+        <button class="btn btn-ghost btn-sm" id="edit" style="margin-left:-10px">${icon('left', 'icon-sm')} Edit trip</button>
+        <h3 style="font-size:19px;margin-top:6px">${esc(R.request.from.label || S.from.label)} → ${esc(R.request.to.label || S.to.label)}</h3>
+        <div class="muted" style="font-size:13px;margin-top:2px">${esc(v.label)} · ${R.request.weightT} t · ${esc(CARGO[R.request.cargo || 'general']?.label || '')} · departs ${fmtDayTime(R.request.departAt)}</div>
+        <div class="row-wrap" style="margin-top:10px">
+          ${R.offline ? `<span class="badge badge-moderate">${icon('offline', 'icon-sm')} On-device estimate</span>` : `<span class="badge badge-low">${icon('radio', 'icon-sm')} Live · ${fmtTime(R.generated)}</span>`}
+          ${!R.offline ? `<span class="badge badge-neutral">Traffic: ${R.trafficProvider === 'tomtom' ? 'TomTom live' : 'pattern model'}</span>` : ''}
+          ${R.sources && Object.values(R.sources).some((x) => !x) ? `<span class="badge badge-moderate" title="${esc(Object.entries(R.sources).filter(([, x]) => !x).map(([k]) => k).join(', '))}">Some feeds delayed</span>` : ''}
+        </div>
+      </div>
+      ${R.advisor ? advisorBlock(R) : ''}
+      <div class="panel-section">
+        <div class="row" style="justify-content:space-between;margin-bottom:10px"><div class="label">${R.routes.length} route${R.routes.length > 1 ? 's' : ''} found</div><span class="muted" style="font-size:12px">Risk score: lower is safer</span></div>
+        ${R.routes.map((r, i) => routeCard(r, i)).join('')}
+      </div>
+      <div class="tabs" id="tabs">${['overview', 'hazards', 'weather', 'directions', 'bridges'].map((t) => `<button data-tab="${t}" class="${S.tab === t ? 'on' : ''}">${{ overview: 'Overview', hazards: `Hazards${sel.hazards.length ? ` (${sel.hazards.length})` : ''}`, weather: 'Weather', directions: 'Directions', bridges: `Bridges (${sel.bridges.count})` }[t]}</button>`).join('')}</div>
+      <div id="tabbody"></div>`;
+    $('#edit', scroll).addEventListener('click', () => { S.result = null; renderForm(); drawOD(); });
+    $$('.route-card', scroll).forEach((c) => c.addEventListener('click', () => selectRoute(+c.dataset.i)));
+    $$('[data-tab]', scroll).forEach((b) => b.addEventListener('click', () => { S.tab = b.dataset.tab; $$('[data-tab]', scroll).forEach((x) => x.classList.toggle('on', x === b)); renderTab(); }));
+    $('#adv-apply', scroll)?.addEventListener('click', () => {
+      S.departMode = 'later';
+      S.departAt = R.advisor.best.departAt;
+      plan();
+    });
+    renderTab();
+    renderActions();
+  }
+
+  function advisorBlock(R) {
+    const a = R.advisor;
+    const better = a.best.offsetH > 0;
+    return `<div class="panel-section">
+      <div class="row" style="justify-content:space-between;flex-wrap:wrap"><div class="label">${icon('calClock', 'icon-sm')} Departure advisor</div>${better ? `<span class="badge badge-low">Better window found</span>` : `<span class="badge badge-neutral">Now is fine</span>`}</div>
+      <p style="font-size:13.5px;margin:8px 0 6px">${esc(a.message)}</p>
+      ${advisorChart(a.slots, a.best)}
+      ${better ? `<button class="btn btn-sm" id="adv-apply" style="margin-top:8px">${icon('clock', 'icon-sm')} Plan for ${fmtDayTime(a.best.departAt)}</button>` : ''}
+    </div>`;
+  }
+
+  function routeCard(r, i) {
+    const eta = r.etaMin;
+    return `<div class="route-card ${i === S.sel ? 'sel' : ''}" data-i="${i}">
+      <span class="swatch" style="background:${i === S.sel ? 'var(--coral)' : 'var(--line-2)'}"></span>
+      <div class="tags">${r.tags.map((t) => TAG_LABEL[t] ? `<span class="badge ${TAG_LABEL[t][1]}">${TAG_LABEL[t][0]}</span>` : '').join('')}</div>
+      <div class="nm">${esc(r.name)}</div>
+      <div class="kpis">
+        <div class="kpi"><div class="v">${Math.floor(eta / 60)}<small>h</small> ${String(Math.round(eta % 60)).padStart(2, '0')}<small>m</small></div><div class="l">ETA · arrive ${fmtTime(r.arrival)}</div></div>
+        <div class="kpi"><div class="v">${Math.round(r.distanceKm)}<small>km</small></div><div class="l">Distance</div></div>
+        <div class="kpi"><div class="v" style="color:${riskHex(r.score)}">${r.score}<small>/100</small></div><div class="l">Risk score</div></div>
+      </div>
+      <div class="foot">
+        <span>${icon('fuel', 'icon-sm')} ${inr(r.fuel.cost)} <span class="muted">· ${r.fuel.litres} L</span></span>
+        <span>${icon('mountain', 'icon-sm')} ${r.terrain.ascent.toLocaleString('en-IN')} m climb</span>
+        <span class="badge badge-${r.risk.id}">${r.risk.label}</span>
+      </div>
+    </div>`;
+  }
+
+  function renderTab() {
+    const r = S.result.routes[S.sel];
+    const el = $('#tabbody', scroll);
+    if (S.tab === 'overview') {
+      const comps = Object.entries(r.components || {}).sort((a, b) => b[1].peak - a[1].peak);
+      el.innerHTML = `
+        <div class="panel-section">${r.advisories.length ? r.advisories.map((a) => `<div class="adv ${a.level}">${icon({ warn: 'alert', danger: 'blocked', ok: 'ok', info: 'info' }[a.level] || 'info')}<div>${esc(a.text)}</div></div>`).join('') : `<div class="adv ok">${icon('ok')}<div>No significant hazards expected on this route for your departure time.</div></div>`}</div>
+        <div class="panel-section">
+          <div class="label" style="margin-bottom:8px">Time breakdown</div>
+          <div style="display:grid;gap:6px;font-size:13.5px">
+            <div class="row" style="justify-content:space-between"><span class="muted">Driving time (terrain & gradient adjusted)</span><span class="num">${fmtDur(r.breakdown.drive)}</span></div>
+            <div class="row" style="justify-content:space-between"><span class="muted">Weather slow-down</span><span class="num">+${fmtDur(r.breakdown.weather)}</span></div>
+            <div class="row" style="justify-content:space-between"><span class="muted">Traffic${r.traffic?.provider === 'tomtom' ? ' (TomTom live)' : ' (pattern model)'}</span><span class="num">+${fmtDur(r.breakdown.traffic)}</span></div>
+            <div class="row" style="justify-content:space-between"><span class="muted">Reported incidents</span><span class="num">+${fmtDur(r.breakdown.reports)}</span></div>
+            <div class="row" style="justify-content:space-between;border-top:1px solid var(--line);padding-top:6px;font-weight:600"><span>Total</span><span class="num">${fmtDur(r.etaMin)}</span></div>
+          </div>
+          ${r.traffic?.provider === 'tomtom' ? `<div class="muted" style="font-size:12.5px;margin-top:8px">Live traffic delay ${fmtDur(r.traffic.liveDelayMin)} vs typical ${fmtDur(Math.max(0, r.traffic.typicalDelayMin))} for this hour (TomTom historic speeds).</div>` : ''}
+        </div>
+        ${r.profile?.length ? `<div class="panel-section"><div class="row" style="justify-content:space-between"><div class="label">Elevation & risk profile</div><span class="muted num" style="font-size:12px" id="prof-read">${r.terrain.maxElev.toLocaleString('en-IN')} m max · ${r.terrain.maxGrade}% max grade</span></div><div style="margin-top:8px" id="prof">${profileChart(r.profile)}</div><div class="muted" style="font-size:12px">Band below the profile = risk when you pass. Blue ticks = rain at time of passage.</div></div>` : ''}
+        ${comps.length ? `<div class="panel-section"><div class="label" style="margin-bottom:6px">Link-cost components (peak on route)</div>${comps.map(([, c]) => `<div class="comp-row"><span>${esc(c.label)}</span><div class="meter"><span style="width:${Math.max(2, c.peak)}%;background:${riskHex(c.peak)}"></span></div><span class="num" style="text-align:right">${c.peak}</span></div>`).join('')}</div>` : ''}
+        <div class="panel-section" style="border-bottom:0">
+          <div class="grid-3" style="font-size:13px">
+            <div><div class="label">Diesel</div><div class="num" style="font-size:17px">${r.fuel.litres} L</div><div class="muted">${inr(r.fuel.cost)} @ ₹${r.fuel.price}</div></div>
+            <div><div class="label">CO₂</div><div class="num" style="font-size:17px">${r.fuel.co2kg.toLocaleString('en-IN')} kg</div><div class="muted">tank-to-wheel</div></div>
+            <div><div class="label">Hill road</div><div class="num" style="font-size:17px">${r.terrain.hillKm} km</div><div class="muted">${r.terrain.steepKm || 0} km steep</div></div>
+          </div>
+        </div>`;
+      const svg = $('#prof svg', el);
+      if (svg) bindProfileHover(svg, r.profile, (km, p) => {
+        const read = $('#prof-read', el);
+        if (km == null) { read.textContent = `${r.terrain.maxElev.toLocaleString('en-IN')} m max · ${r.terrain.maxGrade}% max grade`; hoverMarker(null); return; }
+        read.textContent = `km ${Math.round(km)} · ${p[1]} m · risk ${p[2]} · ${fmtTime(S.result.request.departAt + p[4] * 60e3)}`;
+        hoverMarker(pointAtKm(r.coords, r._cum || (r._cum = cumulativeKm(r.coords)), km * (r._cum.at(-1) / r.profile.at(-1)[0])));
+      });
+    } else if (S.tab === 'hazards') {
+      el.innerHTML = `<div class="panel-section">${r.hazards.length ? r.hazards.map((h) => `<div class="list-item" data-ll="${h.lon},${h.lat}" style="cursor:pointer"><span class="km">km ${h.km}</span><div style="flex:1"><div class="t">${esc(h.title)}</div><div class="d">${esc(h.source)}${h.severity ? ' · ' + esc(h.severity) : ''}${h.t ? ' · when you pass ' + fmtTime(h.t) : ''}${h.confidence ? ` · ${Math.round(h.confidence * 100)}% confidence` : ''}</div>${h.detail ? `<div class="d" style="margin-top:4px">${esc(h.detail)}</div>` : ''}</div></div>`).join('') : `<div class="empty">${icon('shield')}No official alerts or driver reports on this route right now.</div>`}</div>
+        <div class="panel-section" style="border-bottom:0"><button class="btn btn-sm" id="rep-here">${icon('report', 'icon-sm')} Report something on this route</button></div>`;
+      $$('[data-ll]', el).forEach((x) => x.addEventListener('click', () => map.flyTo({ center: x.dataset.ll.split(',').map(Number), zoom: 11 })));
+      $('#rep-here', el).addEventListener('click', reportAtMe);
+    } else if (S.tab === 'weather') {
+      el.innerHTML = r.checkpoints.length ? `<div class="panel-section"><div class="label" style="margin-bottom:10px">Weather when you pass each point</div><div class="timeline">${r.checkpoints.map((c) => `<div class="tl"><div class="time">${fmtTime(c.t)}</div><div class="place">${esc(c.place || 'km ' + c.km)}</div><div class="w">${icon(c.rain >= 2.5 ? 'rain' : c.vis != null && c.vis < 1000 ? 'fog' : 'sun', 'icon-sm')}${esc(c.label || '—')}</div><div class="muted num" style="font-size:11.5px;margin-top:2px">${c.rain} mm/h · ${c.rain24} mm/24h${c.temp != null ? ` · ${Math.round(c.temp)}°` : ''}</div><div style="margin-top:6px"><span class="badge badge-${riskId(c.risk)}">risk ${c.risk}</span></div></div>`).join('')}</div></div><div class="panel-section muted" style="font-size:12.5px;border-bottom:0">Hourly forecast from Open-Meteo (best-match global & regional models), sampled at the exact hour your vehicle reaches each checkpoint.</div>` : `<div class="empty">${icon('offline')}Weather timing needs a connection. Re-plan when you have signal.</div>`;
+    } else if (S.tab === 'directions') {
+      el.innerHTML = `<div class="panel-section">${r.steps.map((s) => `<div class="list-item"><span class="km">${icon(maneuverIcon(s.type, s.mod), 'icon-sm')}</span><div style="flex:1"><div class="t">${esc(instruction(s))}</div><div class="d">${s.dist ? fmtKm(s.dist / 1000) : ''}</div></div></div>`).join('')}</div>`;
+    } else if (S.tab === 'bridges') {
+      const b = r.bridges;
+      el.innerHTML = `<div class="panel-section">
+        <div class="grid-3" style="font-size:13px"><div><div class="label">On route</div><div class="num" style="font-size:20px">${b.count}</div></div><div><div class="label">Load-rated</div><div class="num" style="font-size:20px">${b.rated}</div></div><div><div class="label">Over your limit</div><div class="num" style="font-size:20px;color:${b.violations.length ? 'var(--sev)' : 'inherit'}">${b.violations.length}</div></div></div>
+        ${b.violations.map((x) => `<div class="adv danger" style="margin-top:10px">${icon('bridge')}<div><strong>${esc(x.name || 'Bridge')}</strong> at km ${Math.round(x.km)} — limit ${x.limitT} t (${esc(x.source)})</div></div>`).join('')}
+        <p class="muted" style="font-size:12.5px;margin-top:12px">Bridges come from OpenStreetMap; most have no published load rating, so always obey posted signs. Drivers can report a bridge restriction with its posted limit and it will be enforced for heavier vehicles.</p>
+      </div>
+      <div class="panel-section" style="border-bottom:0">${b.list.filter((x) => x[5]).slice(0, 60).map((x) => `<div class="list-item"><span class="km">km ${Math.round(x[0])}</span><div style="flex:1"><div class="t">${esc(x[5])}</div><div class="d">${x[4] ? `Limit ${x[4]} t` : 'No load rating in OSM'}</div></div></div>`).join('') || '<div class="muted" style="font-size:13px">No named bridges on this route.</div>'}</div>`;
+    }
+  }
+
+  let hoverM = null;
+  function hoverMarker(p) {
+    if (!p) { hoverM?.remove(); hoverM = null; return; }
+    if (!hoverM) { const el = document.createElement('div'); el.className = 'od-marker'; el.style.borderColor = 'var(--coral)'; el.style.width = el.style.height = '14px'; el.style.borderWidth = '3px'; hoverM = new Marker({ element: el }).setLngLat(p).addTo(map); }
+    else hoverM.setLngLat(p);
+  }
+
+  function renderActions() {
+    const r = S.result.routes[S.sel];
+    actions.style.display = '';
+    actions.innerHTML = `
+      <button class="btn btn-primary btn-lg" id="a-drive">${icon('nav', 'icon-sm')} Start driving</button>
+      <button class="btn btn-lg btn-icon" id="a-share" title="Share route">${icon('share')}</button>
+      <a class="btn btn-lg btn-icon" id="a-gmaps" title="Open in Google Maps" target="_blank" rel="noopener">${icon('ext')}</a>`;
+    $('#a-drive', actions).addEventListener('click', async () => {
+      const { startNavigation } = await import('./navigate.js');
+      startNavigation({ route: r, request: S.result.request, onReplan: async (pos) => {
+        const body = { ...S.result.request, from: { lat: pos.lat, lon: pos.lon, label: 'Current position' }, to: S.result.request.to, departAt: undefined };
+        try { const res = navigator.onLine ? await api.route(body) : await offlinePlan(body); const nr = res.routes[0]; nr.coords ||= decodePolyline(nr.geometry); return nr; }
+        catch { const res = await offlinePlan(body); return res.routes[0]; }
+      } });
+    });
+    $('#a-share', actions).addEventListener('click', async () => {
+      const url = `${location.origin}/plan?${new URLSearchParams({ from: placeParam(S.from), to: placeParam(S.to), v: S.vehicle, w: S.weightT, c: S.cargo, go: '1' })}`;
+      const text = `${S.from.label} → ${S.to.label}: ${r.name}, ${fmtDur(r.etaMin)}, ${Math.round(r.distanceKm)} km, risk ${r.score}/100 (${r.risk.label}).`;
+      if (navigator.share) navigator.share({ title: 'ResiliRoute trip', text, url }).catch(() => {});
+      else { await navigator.clipboard?.writeText(`${text}\n${url}`); toast('Trip link copied.', { type: 'ok' }); }
+    });
+    const c = r.coords;
+    const cum = r._cum || (r._cum = cumulativeKm(c));
+    const vias = [0.2, 0.4, 0.6, 0.8].map((f) => pointAtKm(c, cum, cum.at(-1) * f)).map((p) => `${p[1].toFixed(5)},${p[0].toFixed(5)}`).join('|');
+    $('#a-gmaps', actions).href = `https://www.google.com/maps/dir/?api=1&origin=${S.from.lat},${S.from.lon}&destination=${S.to.lat},${S.to.lon}&waypoints=${encodeURIComponent(vias)}&travelmode=driving`;
+  }
+
+  function selectRoute(i) {
+    S.sel = i;
+    $$('.route-card', scroll).forEach((c) => {
+      const on = +c.dataset.i === i;
+      c.classList.toggle('sel', on);
+      c.querySelector('.swatch').style.background = on ? 'var(--coral)' : 'var(--line-2)';
+    });
+    const r = S.result.routes[i];
+    const tb = $('#tabs', scroll);
+    if (tb) {
+      tb.querySelector('[data-tab="hazards"]').textContent = `Hazards${r.hazards.length ? ` (${r.hazards.length})` : ''}`;
+      tb.querySelector('[data-tab="bridges"]').textContent = `Bridges (${r.bridges.count})`;
+    }
+    renderTab();
+    renderActions();
+    drawRoutes(false);
+  }
+
+  // ——— map drawing ———
+  function riskSegments(r) {
+    const cum = r._cum || (r._cum = cumulativeKm(r.coords));
+    const feats = [];
+    let cur = null;
+    for (let i = 1; i < r.coords.length; i++) {
+      const km = (cum[i - 1] + cum[i]) / 2;
+      const risk = r.riskKm[Math.min(r.riskKm.length - 1, Math.floor(km / r.stepKm))] ?? 0;
+      const bucket = Math.round(risk / 5) * 5;
+      if (!cur || cur.properties.risk !== bucket) {
+        cur = { type: 'Feature', properties: { risk: bucket }, geometry: { type: 'LineString', coordinates: [r.coords[i - 1]] } };
+        feats.push(cur);
+      }
+      cur.geometry.coordinates.push(r.coords[i]);
+    }
+    return fc(feats);
+  }
+
+  function drawRoutes(fit = true) {
+    if (!map.getSource('alts')) return map.ready.then(() => setTimeout(() => drawRoutes(fit), 50));
+    const R = S.result;
+    const sel = R.routes[S.sel];
+    setData(map, 'alts', fc(R.routes.filter((_, i) => i !== S.sel).map((r) => ({ type: 'Feature', properties: { id: r.id }, geometry: { type: 'LineString', coordinates: r.coords } }))));
+    setData(map, 'sel', riskSegments(sel));
+    setData(map, 'bridges', fc((sel.bridges.list || []).map((b) => ({ type: 'Feature', properties: { limit: !!(b[4] && b[4] < R.request.weightT), name: b[5] || 'Bridge' }, geometry: { type: 'Point', coordinates: [b[1], b[2]] } }))));
+    setVisible(map, 'bridges', S.layers.bridges);
+    if (map.getLayer('corridors')) { map.setPaintProperty('corridors', 'line-opacity', 0.18); map.setPaintProperty('corridors-casing', 'line-opacity', 0.2); }
+    if (fit) map.fitBounds(lineBounds(R.routes.flatMap((r) => r.coords)), { padding: window.innerWidth < 860 ? 30 : 70, duration: 700 });
+  }
+
+  function clearRoutes() {
+    if (!map.getSource('alts')) return;
+    if (map.getLayer('corridors')) { map.setPaintProperty('corridors', 'line-opacity', 0.55); map.setPaintProperty('corridors-casing', 'line-opacity', 0.85); }
+    setData(map, 'alts', fc());
+    setData(map, 'sel', fc());
+    setData(map, 'bridges', fc());
+    hoverMarker(null);
+  }
+
+  // ——— map tools ———
+  $('#t-layers', root).addEventListener('click', (e) => {
+    const existing = $('.layers-pop', root);
+    if (existing) { existing.remove(); return; }
+    const pop = document.createElement('div');
+    pop.className = 'layers-pop';
+    const L = [
+      ['corridors', 'Corridor risk (live)'], ['alerts', 'Official alert areas'], ['reports', 'Driver reports & events'],
+      ['radar', 'Rain radar (RainViewer)'], ['traffic', `Live traffic${S.trafficProvider === 'tomtom' ? '' : ' (needs TomTom key)'}`], ['bridges', 'Bridges on route'],
+    ];
+    pop.innerHTML = `<div class="ttl">Layers</div>${L.map(([k, l]) => `<label><input type="checkbox" data-l="${k}" ${S.layers[k] ? 'checked' : ''} ${k === 'traffic' && S.trafficProvider !== 'tomtom' ? 'disabled' : ''}> ${l}</label>`).join('')}`;
+    $('.map-stage', root).appendChild(pop);
+    pop.addEventListener('change', async (ev) => {
+      const k = ev.target.dataset.l;
+      S.layers[k] = ev.target.checked;
+      await applyLayer(k);
+    });
+  });
+  let radarTime = null;
+  async function applyLayer(k) {
+    const on = S.layers[k];
+    if (k === 'corridors') setVisible(map, ['corridors', 'corridors-casing'], on);
+    if (k === 'alerts') setVisible(map, ['alerts-fill', 'alerts-line'], on);
+    if (k === 'reports') hzLayer.show(on);
+    if (k === 'bridges') setVisible(map, 'bridges', on);
+    if (k === 'traffic') setVisible(map, 'traffic', on);
+    if (k === 'radar') {
+      if (on && !map.getSource('radar')) radarTime = await installRadar(map);
+      setVisible(map, 'radar', on);
+      $('#banner', root).innerHTML = on && radarTime ? `<div class="map-banner">${icon('radar', 'icon-sm')} Rain radar · ${fmtTime(radarTime)} IST</div>` : '';
+    }
+  }
+
+  async function myPosition() {
+    const pos = await new Promise((res, rej) => navigator.geolocation.getCurrentPosition(res, rej, { enableHighAccuracy: true, timeout: 12000 }));
+    return { lat: pos.coords.latitude, lon: pos.coords.longitude };
+  }
+  $('#t-locate', root).addEventListener('click', async () => {
+    try {
+      const p = await myPosition();
+      meMarker?.remove();
+      const el = document.createElement('div'); el.className = 'me-marker';
+      meMarker = new Marker({ element: el }).setLngLat([p.lon, p.lat]).addTo(map);
+      map.flyTo({ center: [p.lon, p.lat], zoom: 11 });
+    } catch { toast('Location unavailable — allow location access in your browser.', { type: 'err' }); }
+  });
+  async function reportAtMe() {
+    try {
+      const p = await myPosition();
+      openReport({ ...p, onDone: () => setTimeout(() => refreshHazards(true), 1500) });
+    } catch {
+      toast('Turn on location to report at your position — or right-click the map to report anywhere.', { type: 'err', ms: 5000 });
+    }
+  }
+  $('#t-report', root).addEventListener('click', reportAtMe);
+
+  // ——— start ———
+  renderForm();
+  map.ready.then(drawOD);
+  if (S.from && S.to && params.get('go') === '1') plan();
+
+  return () => { alive = false; clearInterval(hzTimer); hzLayer.clear(); map.remove(); };
+}
+
+export function instruction(s) {
+  const road = s.ref && s.name ? `${s.name} (${s.ref})` : s.name || s.ref || '';
+  const on = road ? ` onto ${road}` : '';
+  switch (s.type) {
+    case 'depart': return `Head ${s.mod || 'out'}${road ? ' on ' + road : ''}`;
+    case 'arrive': return `Arrive at destination${road ? ' — ' + road : ''}`;
+    case 'roundabout': case 'rotary': return `At the roundabout take exit ${s.exit || ''}${on}`;
+    case 'merge': return `Merge${on}`;
+    case 'fork': return `Keep ${s.mod.replace('slight ', '')} at the fork${on}`;
+    case 'on ramp': return `Take the ramp${on}`;
+    case 'off ramp': return `Take the exit${on}`;
+    case 'end of road': return `At the end of the road turn ${s.mod}${on}`;
+    case 'continue': return s.mod === 'straight' || !s.mod ? `Continue${road ? ' on ' + road : ''}` : `Continue ${s.mod}${on}`;
+    case 'new name': return `Continue${road ? ' on ' + road : ''}`;
+    default: return s.mod ? `Turn ${s.mod}${on}` : `Continue${on}`;
+  }
+}
