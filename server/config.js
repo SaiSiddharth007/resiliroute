@@ -5,7 +5,7 @@ export const DATA_BRANCH = 'data';
 export const RAW_BASE = `https://raw.githubusercontent.com/${REPO}/${DATA_BRANCH}`;
 
 // Public URL of the deployed app (used by the hourly collector to archive driver reports).
-export const PUBLIC_URL = process.env.RR_PUBLIC_URL || 'https://resiliroute.vercel.app';
+export const PUBLIC_URL = process.env.RR_PUBLIC_URL || 'https://resiliroute-ner.vercel.app';
 
 export const TOMTOM_KEY = () => process.env.TOMTOM_API_KEY || '';
 

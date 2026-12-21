@@ -2,7 +2,7 @@
 
 **Disaster-resilient, terrain-aware routing for India's North Eastern Region.**
 
-No sign-up. Open the app, pick a start and destination, and drive.
+**Live app: https://resiliroute-ner.vercel.app** — no sign-up. Open it, pick a start and destination, and drive.
 
 ## What it does
 
