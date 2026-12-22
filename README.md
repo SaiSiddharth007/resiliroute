@@ -65,7 +65,7 @@ Speeds are recalibrated per km for curvature, relief and gradient, because routi
 | Neighbouring borders | Natural Earth 1:10m (public domain) |
 | Guidance voice | Recorded with Kokoro-82M (Apache 2.0) |
 | Place search | Photon (komoot, OSM) |
-| Live traffic (optional) | TomTom Routing & Traffic (set `TOMTOM_API_KEY`) |
+| Live and usual traffic | TomTom Routing & Traffic |
 
 ## Run locally
 
@@ -80,7 +80,7 @@ Rebuild the network dataset with `npm run build:network`.
 
 | Variable | Effect |
 | --- | --- |
-| `TOMTOM_API_KEY` | Live and historic traffic per route, plus a live traffic map layer. Without it, a calibrated time-of-day pattern model is used and labelled as such. |
+| `TOMTOM_API_KEY` | Live, usual and empty-road travel times per route, plus a live traffic map layer. Without it, a time-of-day estimate is used and labelled. |
 | `KV_REST_API_URL`, `KV_REST_API_TOKEN` | Redis storage for driver reports, trips and SOS. Set in production by the Upstash store `resiliroute-mesh` (free plan, Mumbai). Without them, or if Redis is unreachable, the app runs from memory, which is not shared between server instances. |
 | `OPS_PIN` | PIN for Live operations, at least 4 characters (longer is safer). Until it is set, the control room stays locked. Changing it signs everyone out. |
 | `RR_PUBLIC_URL` | Public URL the hourly collector archives driver reports from. |

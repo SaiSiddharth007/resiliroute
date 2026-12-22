@@ -378,6 +378,16 @@ export async function mount(root, params) {
     </div>`;
   }
 
+  /** How today's traffic compares with the usual for this hour, and where it is slow. */
+  function trafficNote(r) {
+    const t = r.traffic;
+    if (t?.provider !== 'tomtom' || t.liveMin == null) return '';
+    const d = t.liveMin - t.typicalMin, soon = S.result.request.departAt - Date.now() < 10 * 60e3;
+    const than = Math.abs(d) < 3 ? 'about the usual for this hour' : `${fmtDur(Math.abs(d))} ${d > 0 ? 'slower' : 'quicker'} than usual for this hour`;
+    const jams = (t.sections || []).filter((x) => x.delayMin >= 1).sort((a, b) => b.delayMin - a.delayMin).slice(0, 3);
+    return `<div class="adv ${d >= 10 || jams.length ? 'warn' : 'info'}" style="margin-top:10px">${icon('activity')}<div>Traffic ${soon ? 'right now is' : 'is expected to be'} ${than}.${jams.map((j) => ` Slow at km ${Math.round(j.fromKm)}${Math.round(j.toKm) > Math.round(j.fromKm) ? `–${Math.round(j.toKm)}` : ''}: +${Math.round(j.delayMin)} min${j.speed ? ` at ${Math.round(j.speed)} km/h` : ''}.`).join('')}</div></div>`;
+  }
+
   /** What is adding risk, and what was checked and found clear, each with the measured value behind it. */
   function riskBlock(r) {
     const C = r.components || {}, w = r.conditions, src = S.result.sources || {};
@@ -417,13 +427,13 @@ export async function mount(root, params) {
         <div class="panel-section">
           <div class="label" style="margin-bottom:8px">Time breakdown</div>
           <div style="display:grid;gap:6px;font-size:13.5px">
-            <div class="row" style="justify-content:space-between"><span class="muted">Driving time (terrain & gradient adjusted)</span><span class="num">${fmtDur(r.breakdown.drive)}</span></div>
+            <div class="row" style="justify-content:space-between"><span class="muted">Driving on a clear road</span><span class="num">${fmtDur(r.breakdown.drive)}</span></div>
             <div class="row" style="justify-content:space-between"><span class="muted">Weather slow-down</span><span class="num">+${fmtDur(r.breakdown.weather)}</span></div>
-            <div class="row" style="justify-content:space-between"><span class="muted">Traffic${r.traffic?.provider === 'tomtom' ? ' (TomTom live)' : ' (pattern model)'}</span><span class="num">+${fmtDur(r.breakdown.traffic)}</span></div>
+            <div class="row" style="justify-content:space-between"><span class="muted">Traffic${r.traffic?.provider === 'tomtom' ? ' (live, TomTom)' : ' (estimate)'}</span><span class="num">+${fmtDur(r.breakdown.traffic)}</span></div>
             <div class="row" style="justify-content:space-between"><span class="muted">Reported incidents</span><span class="num">+${fmtDur(r.breakdown.reports)}</span></div>
             <div class="row" style="justify-content:space-between;border-top:1px solid var(--line);padding-top:6px;font-weight:600"><span>Total</span><span class="num">${fmtDur(r.etaMin)}</span></div>
           </div>
-          ${r.traffic?.provider === 'tomtom' ? `<div class="muted" style="font-size:12.5px;margin-top:8px">Live traffic delay ${fmtDur(r.traffic.liveDelayMin)} vs typical ${fmtDur(Math.max(0, r.traffic.typicalDelayMin))} for this hour (TomTom historic speeds).</div>` : ''}
+          ${trafficNote(r)}
         </div>
         ${r.profile?.length ? `<div class="panel-section"><div class="row" style="justify-content:space-between"><div class="label">Elevation & risk profile</div><span class="muted num" style="font-size:12px" id="prof-read">${r.terrain.maxElev.toLocaleString('en-IN')} m max · ${r.terrain.maxGrade}% max grade</span></div><div style="margin-top:8px" id="prof">${profileChart(r.profile)}</div><div class="muted" style="font-size:12px">Band below the profile = risk when you pass. Blue ticks = rain at time of passage.</div></div>` : ''}
         ${riskBlock(r)}

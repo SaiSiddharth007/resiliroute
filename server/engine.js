@@ -263,7 +263,20 @@ async function analyse(cand, hz, vehicle, from, to) {
 }
 
 // ——— 2b. time propagation ———
-function simulate(A, departMs, vehicle, wx, traffic) {
+/**
+ * Fit the drive-time model to what TomTom measures on this road.
+ * Cars take TomTom's time as it is. TomTom does not know how a loaded truck climbs, so heavier vehicles keep
+ * the terrain model's time where that is longer, and are never promised anything quicker than measured.
+ * drive scales driving time; jam is everyday congestion plus incidents, as a share of driving time.
+ */
+function calibrate(A, vehicle, tt) {
+  const model = A.segs.reduce((t, s) => t + (s.km / s.vVeh) * 60, 0);
+  const drive = vehicle.gvw > 3.5 ? Math.max(model, tt.freeMin) : tt.freeMin;
+  return { drive: drive / model, jam: Math.max(0, tt.liveMin - tt.freeMin) / model };
+}
+const UNCALIBRATED = { drive: 1, jam: null }; // jam null: use the time-of-day pattern near towns
+
+function simulate(A, departMs, vehicle, wx, cal = UNCALIBRATED) {
   let t = departMs;
   const now = Date.now();
   let baseMin = 0, weatherMin = 0, trafficMin = 0;
@@ -281,22 +294,20 @@ function simulate(A, departMs, vehicle, wx, traffic) {
     }
     const { comps, risk } = segmentComponents(w, { elev: s.elev, relief: s.relief, grade: s.grade, susceptibility: s.sus }, { lat: s.mid[1], lon: s.mid[0], time: t, official, crowd: s.crowd, quake: s.quake });
     const mult = speedMultiplier(vehicle, w, s.grade, risk);
-    const tf = traffic ? 1 : patternCongestion(s.mid[0], s.mid[1], t, NODES);
-    const v = (s.vVeh * mult) / tf;
-    const dt = (s.km / v) * 60;
-    const freeDt = (s.km / Math.min(s.vCar * vehicle.speedFactor, vehicle.vmax)) * 60;
+    const freeDt = (s.km / s.vVeh) * 60 * cal.drive, clearDt = freeDt / mult;
+    const jamDt = cal.jam == null ? clearDt * (patternCongestion(s.mid[0], s.mid[1], t, NODES) - 1) : (freeDt / cal.drive) * cal.jam;
+    const dt = clearDt + jamDt, v = (s.km / dt) * 60;
     baseMin += freeDt;
-    weatherMin += (s.km / (s.vVeh * mult)) * 60 - freeDt;
-    trafficMin += dt - (s.km / (s.vVeh * mult)) * 60;
+    weatherMin += clearDt - freeDt;
+    trafficMin += jamDt;
     for (const k in comps) { compSum[k] = (compSum[k] || 0) + comps[k] * s.km; compPeak[k] = Math.max(compPeak[k] || 0, comps[k]); }
     if (s.blocked) blocked = true;
     out.push({ km: s.km, startKm: s.startKm, risk, comps, t, w, activeAlerts, v });
     t += dt * 60e3;
   }
-  // driver-reported delays and live traffic
+  // driver-reported delays
   let reportMin = 0;
   for (const r of A.crowdHits) reportMin += (REPORT_TYPES[r.type]?.delayMin || 0) * r.confidence;
-  if (traffic) trafficMin += traffic.delayMin;
   const etaMin = baseMin + weatherMin + trafficMin + reportMin;
   const score = routeScore(out.map((x) => ({ km: x.km, risk: x.risk })));
   const forecastLimited = t > now + 66 * 3600e3;
@@ -482,7 +493,11 @@ export async function planRoutes(body) {
     : analysed.map(() => null);
 
   const ctx = { vehicle, cargo, clockH, departMs, from, to, safety, fuelPrice };
-  const routes = analysed.map((A, k) => present(cands[k], A, simulate(A, departMs, vehicle, wx, traffic[k]), ctx, traffic[k]));
+  // a road TomTom could not time gets the average fit of the others, so all routes are compared on one scale
+  const fits = analysed.map((A, k) => traffic[k] && calibrate(A, vehicle, traffic[k])), known = fits.filter(Boolean);
+  const mean = (f) => known.reduce((t, c) => t + c[f], 0) / known.length;
+  const cals = fits.map((c) => c || (known.length ? { drive: mean('drive'), jam: mean('jam') } : UNCALIBRATED));
+  const routes = analysed.map((A, k) => present(cands[k], A, simulate(A, departMs, vehicle, wx, cals[k]), ctx, traffic[k]));
   routes.forEach((r, i) => (r.id = `r${i + 1}`));
 
   // rank
@@ -505,7 +520,7 @@ export async function planRoutes(body) {
   routes.sort((a, b) => (a === rec ? -1 : b === rec ? 1 : a.cost - b.cost));
 
   // departure advisor on the recommended route
-  const advisor = departureAdvisor(recA, rec, vehicle, wx, ctx);
+  const advisor = departureAdvisor(recA, rec, vehicle, wx, ctx, { drive: cals[analysed.indexOf(recA)].drive, jam: null });
 
   return {
     generated: now,
@@ -517,7 +532,7 @@ export async function planRoutes(body) {
   };
 }
 
-function departureAdvisor(A, rec, vehicle, wx, ctx) {
+function departureAdvisor(A, rec, vehicle, wx, ctx, cal) {
   if (!A) return null;
   const now = Date.now();
   const offsets = [0, 1, 2, 3, 4, 6, 8, 10, 12, 15, 18, 21, 24, 30, 36, 42, 48];
@@ -525,7 +540,7 @@ function departureAdvisor(A, rec, vehicle, wx, ctx) {
   for (const h of offsets) {
     const t = ctx.departMs + h * 3600e3;
     if (t > now + 60 * 3600e3) break;
-    const S = simulate(A, t, vehicle, wx, null);
+    const S = simulate(A, t, vehicle, wx, cal);
     slots.push({ offsetH: h, departAt: t, etaMin: Math.round(S.etaMin), score: S.score, arrival: t + S.etaMin * 60e3, cost: generalisedCost(S.etaMin, S.score, ctx.safety, false, 0) + h * 60 * 0.06 });
   }
   if (!slots.length) return null;
@@ -534,7 +549,7 @@ function departureAdvisor(A, rec, vehicle, wx, ctx) {
   const better = best.offsetH > 0 && best.score <= nowSlot.score - 6;
   let why = 'conditions improve';
   if (better) {
-    const a = simulate(A, nowSlot.departAt, vehicle, wx, null).comps, b = simulate(A, best.departAt, vehicle, wx, null).comps;
+    const a = simulate(A, nowSlot.departAt, vehicle, wx, cal).comps, b = simulate(A, best.departAt, vehicle, wx, cal).comps;
     const REASON = { night: 'more of the hill sections are driven in daylight', visibility: 'fog and low cloud clear', landslide: 'rain on the steep sections eases', flood: 'flooding risk drops', wind: 'winds ease', official: 'official alerts expire', terrain: 'conditions improve' };
     const top = Object.keys(a).map((k) => [k, (a[k]?.mean || 0) + (a[k]?.peak || 0) / 4 - ((b[k]?.mean || 0) + (b[k]?.peak || 0) / 4)]).sort((x, y) => y[1] - x[1])[0];
     if (top && top[1] > 0) why = REASON[top[0]] || why;

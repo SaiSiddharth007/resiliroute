@@ -151,7 +151,7 @@ export async function mount(root) {
             <span></span>${Array.from({ length: 24 }, (_, i) => `<span style="text-align:center">${i % 6 === 0 ? i : ''}</span>`).join('')}
             ${grid.map((row, d) => `<span>${DOW[d]}</span>${row.map((c) => { const v = c.length ? c.reduce((a, b) => a + b, 0) / c.length : null; return `<span style="height:16px;border-radius:3px;background:${v == null ? 'var(--surface-2)' : `rgba(224,93,60,${0.12 + 0.88 * (v / gmax)})`}" title="${v == null ? 'no data yet' : Math.round(v) + ' min total'}"></span>`; }).join('')}`).join('')}
           </div>
-          <div class="muted" style="font-size:12px;margin-top:8px">Sum of town-approach delays across the network. Source: ${r.summary ? 'live collector' : 'collector'} — TomTom live speeds when a key is configured, otherwise the calibrated pattern model.</div>
+          <div class="muted" style="font-size:12px;margin-top:8px">Sum of town-approach delays across the network. Estimated from the usual daily traffic pattern in each town, not measured. Route plans use live TomTom traffic.</div>
         </div>
       </div>`;
   }
