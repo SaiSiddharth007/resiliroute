@@ -160,7 +160,7 @@ story.append(table([
     ['Offline resilience', 'The corridor network (289 kB) is stored on the device. Without signal, routing falls back to A* on the phone using the last downloaded link risks.'],
 ], [42 * mm, W - 42 * mm]))
 
-# 2 Methodology
+# 2 Methodology mapping
 story += [CondPageBreak(60 * mm), P('2 · HOW IT WORKS', 'eyebrow'), P('Methodology', 'h1'),
           P('The method has six steps. Each one maps directly onto a component of the running system:')]
 story.append(table([
@@ -172,7 +172,7 @@ story.append(table([
     ['5 · Dynamic network update', 'Live corridor board recomputed continuously; driver reports can close links (blocked) or raise their cost; history snapshot recorded every hour.', 'server/corridors.js, scripts/collect.js'],
     ['6 · User applications', 'Planner, drive mode (voice, alerts, offline), dead-man switch and SOS, live operations, insights.', 'src/views/*'],
 ], [38 * mm, 98 * mm, W - 136 * mm]))
-story.append(P('<b>Scope note.</b> This release leaves out a Bluetooth (BLE) peer-to-peer mesh between vehicles and YOLOv8 dashcam detection. A web browser cannot run BLE peer-to-peer or always-on dashcam inference in the background, so this release implements the same goals in a browser-native way. Reports are stored and forwarded: queued on the phone without signal, sent automatically when signal returns, and re-announced every minute. Hazard detection comes from drivers plus official and satellite feeds. BLE and on-device vision remain on the roadmap for a native Flutter client (section 10).', 'small'))
+story.append(P('<b>Scope note.</b> A Bluetooth (BLE) peer-to-peer mesh between vehicles and YOLOv8 dashcam detection are not part of this release. A web browser cannot run BLE peer-to-peer or always-on dashcam inference in the background, so this release reaches the same goals in a browser-native way. Reports are stored and forwarded: queued on the phone without signal, sent automatically when signal returns, and re-announced every minute. Hazard detection comes from drivers plus official and satellite feeds. BLE and on-device vision remain on the roadmap for a native Flutter client (section 10).', 'small'))
 
 # 3 Architecture
 story += [PageBreak(), P('3 · ARCHITECTURE', 'eyebrow'), P('System architecture', 'h1'), arch_diagram(), Spacer(1, 8)]

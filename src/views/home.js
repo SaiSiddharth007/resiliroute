@@ -7,7 +7,7 @@ import { QUICK_TRIPS, NODE_BY_ID } from '../../shared/places.js';
 import { store } from '../lib/store.js';
 import { VEHICLES } from '../../shared/risk.js';
 import { REPO_URL, NER_BOUNDS } from '../lib/config.js';
-import { esc, ago } from '../lib/format.js';
+import { ago } from '../lib/format.js';
 import { toast } from '../lib/ui.js';
 import { reliefHTML, mountRelief } from './relief.js';
 
@@ -29,7 +29,7 @@ export async function mount(root) {
     <section class="wrap hero">
       <div style="display:flex;flex-direction:column;justify-content:center">
         <div class="hero-meta">
-          <span class="badge badge-neutral">North Eastern Region</span>
+          <span class="badge badge-forest">North Eastern Region</span>
           <span class="badge badge-neutral" id="hero-live">${icon('radio', 'icon-sm')} Connecting…</span>
         </div>
         <h1>Move what matters.<br><span class="accent">Safely.</span></h1>
