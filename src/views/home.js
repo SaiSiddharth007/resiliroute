@@ -1,12 +1,12 @@
 import { icon } from '../lib/icons.js';
 import { api, loadNetwork } from '../lib/api.js';
 import { attachPlaceInput } from '../lib/placeInput.js';
-import { createMap, installCorridors, corridorFeatures, setData, installAlerts, alertFeatures } from '../map/map.js';
+import { createMap, addRecentre, installCorridors, corridorFeatures, setData, installAlerts, alertFeatures } from '../map/map.js';
 import { HazardLayer } from '../map/markers.js';
 import { QUICK_TRIPS, NODE_BY_ID } from '../../shared/places.js';
 import { store } from '../lib/store.js';
 import { VEHICLES } from '../../shared/risk.js';
-import { REPO_URL } from '../lib/config.js';
+import { REPO_URL, NER_BOUNDS } from '../lib/config.js';
 import { esc, ago } from '../lib/format.js';
 import { toast } from '../lib/ui.js';
 import { reliefHTML, mountRelief } from './relief.js';
@@ -158,6 +158,7 @@ export async function mount(root) {
   // live map
   const map = createMap(root.querySelector('#hero-map'), { controls: false, padding: 24 });
   map.scrollZoom.disable();
+  addRecentre(map, root.querySelector('.hero-map'), () => map.fitBounds(NER_BOUNDS, { padding: 24, bearing: 0, pitch: 0, duration: 700 }));
   const hzLayer = new HazardLayer(map);
   let alive = true;
   const load = async () => {

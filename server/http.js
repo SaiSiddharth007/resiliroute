@@ -1,6 +1,6 @@
 // Small HTTP helpers shared by API functions and scripts.
 
-const UA = 'ResiliRoute/1.0 (+https://github.com/omg-boy/resiliroute)';
+const UA = 'ResiliRoute/1.0 (+https://github.com/SaiSiddharth007/resiliroute)';
 
 export async function fetchWithTimeout(url, opts = {}, timeoutMs = 12000) {
   const ctrl = new AbortController();

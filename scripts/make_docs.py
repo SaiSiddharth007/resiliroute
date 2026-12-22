@@ -33,7 +33,7 @@ INK3 = colors.HexColor('#69766e')
 LINE = colors.HexColor('#d3d9cf')
 
 LIVE = 'https://resiliroute-ner.vercel.app'
-REPO = 'https://github.com/omg-boy/resiliroute'
+REPO = 'https://github.com/SaiSiddharth007/resiliroute'
 
 ss = {
     'h1': ParagraphStyle('h1', fontName='Arial-Bold', fontSize=20, leading=24, textColor=FOREST, spaceBefore=4, spaceAfter=10),
@@ -153,7 +153,7 @@ story.append(table([
     ['Live corridor board', 'All 38 NER corridors are scored continuously: Open / Caution / High / Severe / Disrupted, with rainfall, 24-h risk peak, alerts and reports.'],
     ['Official alerts', 'IMD / SDMA warnings from NDMA SACHET with exact district polygons, intersected with each route at the time of passage.'],
     ['Driver hazard mesh', 'One-tap reports (landslide, blockage, flood, accident, bridge limit, fog, traffic, road work). Reports are queued offline, confirmed or cleared by other drivers, and confidence-weighted.'],
-    ['Drive mode', 'Turn-by-turn guidance in a recorded human-sounding voice that also works offline, warnings before reported hazards, automatic re-routing when off route, screen wake-lock, and a demo simulator.'],
+    ['Drive mode', 'Turn-by-turn guidance in a recorded human-sounding voice that also works offline, warnings before reported hazards, automatic re-routing when off route, a re-centre button, screen wake-lock, and a demo simulator.'],
     ['Dead-man switch & SOS', 'If the vehicle stops unexpectedly, the app asks the driver to check in. With no answer, it sends an SOS with the last position. The control room sees the vehicle, a search corridor along the road ahead, and can acknowledge back to the driver.'],
     ['Live operations', 'PIN-protected control-room dashboard: vehicles on trips, SOS queue, hazard feed, corridor table, rain radar, earthquakes, desktop alerts and alarm sound.'],
     ['Insights (history)', 'Daily corridor risk index, 12 months of rainfall, 2014–2025 monsoon calendar, earthquakes since 2000, past floods and cyclones, and the hourly snapshot log.'],

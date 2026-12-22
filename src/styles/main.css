@@ -614,3 +614,12 @@ details.more[open] summary .icon { transform: rotate(180deg); }
 }
 @media (max-width: 860px) { .hero-search .veh-pick { order: 2; } .hero-search > .btn { order: 3; } }
 @media (max-width: 620px) { .relief-play { top: 336px; } }
+
+/* ——— Re-centre ——— */
+.recentre { position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 5; display: inline-flex; align-items: center; gap: 8px; height: 44px; padding: 0 18px; border-radius: 99px; border: 1px solid var(--line-2); background: var(--surface); color: var(--ink); font: 600 14px var(--font); cursor: pointer; box-shadow: var(--shadow-2); white-space: nowrap; }
+.recentre[hidden] { display: none; }
+.recentre:hover { border-color: var(--ink-4); }
+.recentre .icon { color: var(--blue); }
+.hero-map .recentre { bottom: auto; top: 16px; left: auto; right: 16px; transform: none; height: 38px; font-size: 13px; padding: 0 14px; }
+.nav-bottom .recentre { bottom: calc(100% + 12px); height: 50px; font-size: 15.5px; }
+@media (max-width: 860px) { .map-stage .recentre { bottom: 30px; } }

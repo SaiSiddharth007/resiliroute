@@ -6,8 +6,9 @@ import { mesh } from '../lib/mesh.js';
 import { control } from '../lib/control.js';
 import { esc, ago, fmtTime, fmtDur, riskHex, fmtKm } from '../lib/format.js';
 import { toast, $, $$, modal } from '../lib/ui.js';
-import { createMap, installCorridors, corridorFeatures, setData, fc, addLayer, installAlerts, alertFeatures, installQuakes, Marker, Popup, setVisible, installRadar } from '../map/map.js';
+import { createMap, addRecentre, installCorridors, corridorFeatures, setData, fc, addLayer, installAlerts, alertFeatures, installQuakes, Marker, Popup, setVisible, installRadar } from '../map/map.js';
 import { HazardLayer } from '../map/markers.js';
+import { NER_BOUNDS } from '../lib/config.js';
 import { REPORT_TYPES, VEHICLES } from '../../shared/risk.js';
 import { decodePolyline } from '../../shared/geo.js';
 
@@ -88,6 +89,7 @@ function mountRoom(root, onDenied) {
   </div>`;
 
   const map = createMap($('#omap', root), { padding: 30 });
+  const recentre = addRecentre(map, $('.map-stage', root), () => map.fitBounds(NER_BOUNDS, { padding: 30, bearing: 0, pitch: 0, duration: 700 }));
   const hzLayer = new HazardLayer(map, { onChange: () => loadHazards(true) });
   const S = { tab: 'feed', status: null, hz: null, net: null, trips: new Map(), sos: new Map(), acks: new Set(), sort: 'risk', sound: true };
   let audio;
@@ -233,7 +235,7 @@ function mountRoom(root, onDenied) {
   function focusTrip(id) {
     const t = S.trips.get(id);
     if (!t) return;
-    map.flyTo({ center: [t.lon, t.lat], zoom: 11 });
+    (map.flyTo({ center: [t.lon, t.lat], zoom: 11 }), recentre.away());
     const st = tripState(t);
     new Popup({ offset: 14 }).setLngLat([t.lon, t.lat]).setHTML(`<div class="pop"><div class="k">${st === 'overdue' ? 'Stopped / overdue' : st === 'sos' ? 'SOS' : 'On trip'}${t.demo ? ' · demo drive' : ''}</div>
       <div class="t">${esc(t.vehicleNo || VEHICLES[t.vehicle]?.label || 'Vehicle')}${t.name ? ' · ' + esc(t.name) : ''}</div>
@@ -242,7 +244,7 @@ function mountRoom(root, onDenied) {
   function focusSos(id) {
     const s = S.sos.get(id);
     if (!s) return;
-    map.flyTo({ center: [s.lon, s.lat], zoom: 12 });
+    (map.flyTo({ center: [s.lon, s.lat], zoom: 12 }), recentre.away());
     const acked = S.acks.has(s.id);
     const pop = new Popup({ offset: 16 }).setLngLat([s.lon, s.lat]).setHTML(`<div class="pop"><div class="k" style="color:var(--sev)">SOS${s.demo ? ' · demo drive' : ''}${s.auto ? ' · dead-man switch' : ''} · ${ago(s.t)}</div>
       <div class="t">${esc(s.reason)}</div>
@@ -295,10 +297,10 @@ function mountRoom(root, onDenied) {
       $$('.feed-item', el).forEach((f) => f.addEventListener('click', () => {
         const [k, v] = f.dataset.go.split(/:(.+)/);
         if (k === 'sos') focusSos(v);
-        else if (k === 'll') map.flyTo({ center: v.split(',').map(Number), zoom: 10 });
+        else if (k === 'll') (map.flyTo({ center: v.split(',').map(Number), zoom: 10 }), recentre.away());
         else if (k === 'alert') {
           const a = S.hz.official.find((x) => x.id === v);
-          if (a?.rings?.[0]) map.fitBounds([[Math.min(...a.rings.flat().map((p) => p[0])), Math.min(...a.rings.flat().map((p) => p[1]))], [Math.max(...a.rings.flat().map((p) => p[0])), Math.max(...a.rings.flat().map((p) => p[1]))]], { padding: 40 });
+          if (a?.rings?.[0]) recentre.away(), map.fitBounds([[Math.min(...a.rings.flat().map((p) => p[0])), Math.min(...a.rings.flat().map((p) => p[1]))], [Math.max(...a.rings.flat().map((p) => p[0])), Math.max(...a.rings.flat().map((p) => p[1]))]], { padding: 40 });
         }
       }));
     } else if (S.tab === 'corridors') {
@@ -312,6 +314,7 @@ function mountRoom(root, onDenied) {
       $$('tr[data-id]', el).forEach((tr) => tr.addEventListener('click', () => {
         const link = S.net?.links.find((l) => l.id === tr.dataset.id);
         if (!link) return;
+        recentre.away();
         const xs = link.geom.map((p) => p[0]), ys = link.geom.map((p) => p[1]);
         map.fitBounds([[Math.min(...xs), Math.min(...ys)], [Math.max(...xs), Math.max(...ys)]], { padding: 60 });
         corridorPopup(link.id, { lng: link.anchor[0], lat: link.anchor[1] });

@@ -1,7 +1,7 @@
 // Drive mode: turn-by-turn guidance with voice, hazard-ahead warnings, off-route re-routing,
 // a physics-based dead-man switch and SOS. Includes a demo simulator for testing without moving.
 import { icon, maneuverIcon } from '../lib/icons.js';
-import { createMap, setData, fc, addLayer, RISK_COLOR, Marker, lineBounds } from '../map/map.js';
+import { createMap, addRecentre, setData, fc, addLayer, RISK_COLOR, Marker, lineBounds } from '../map/map.js';
 import { cumulativeKm, nearestOnLine, pointAtKm, bearingDeg, simplify, encodePolyline, haversineKm } from '../../shared/geo.js';
 import { fmtDur, fmtKm, fmtTime, esc } from '../lib/format.js';
 import { store } from '../lib/store.js';
@@ -86,7 +86,7 @@ export function startNavigation({ route, request, onReplan }) {
   };
 
   // ——— map ———
-  let puck, mapReady = false;
+  let puck, mapReady = false, recentre = null;
   map.ready.then(() => {
     mapReady = true;
     drawRoute();
@@ -95,7 +95,8 @@ export function startNavigation({ route, request, onReplan }) {
     el.innerHTML = `<svg viewBox="0 0 46 46"><circle cx="23" cy="23" r="20" fill="#fff"/><circle cx="23" cy="23" r="16" fill="#2f6fdf"/><path d="M23 12l7 17-7-4-7 4z" fill="#fff"/></svg>`;
     puck = new Marker({ element: el, rotationAlignment: 'map' }).setLngLat(coords[0]).addTo(map);
     map.fitBounds(lineBounds(coords), { padding: 60, duration: 0 });
-    map.on('dragstart', () => { S.follow = false; S.followPausedAt = Date.now(); });
+    // panning, pinching or turning the map hands control to the driver until they re-centre (or 15 s pass)
+    recentre = addRecentre(map, $('.nav-bottom', root), () => { S.follow = true; if (S.pos) updateCamera(S.pos.lon, S.pos.lat, S.heading); else map.fitBounds(lineBounds(coords), { padding: 60, bearing: 0, pitch: 0 }); }, () => { S.follow = false; S.followPausedAt = Date.now(); });
   });
   function drawRoute() {
     const feats = [];
@@ -252,7 +253,7 @@ export function startNavigation({ route, request, onReplan }) {
 
   function updateCamera(lon, lat, heading) {
     puck?.setLngLat([lon, lat]).setRotation(heading || 0);
-    if (!S.follow && Date.now() - S.followPausedAt > 15000) S.follow = true;
+    if (!S.follow && Date.now() - S.followPausedAt > 15000) { S.follow = true; recentre?.hide(); }
     if (S.follow && mapReady) map.easeTo({ center: [lon, lat], bearing: heading || 0, pitch: 55, zoom: S.speed > 60 ? 13.6 : 14.6, duration: 900, offset: [0, window.innerHeight * 0.18] });
   }
 

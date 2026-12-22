@@ -1,6 +1,7 @@
 // MapLibre setup: OpenFreeMap vector basemap, tinted to the ResiliRoute palette, with SRTM hillshade
 // so the hills that drive risk are visible. Shared sources/layers for corridors, alerts, routes, radar.
 import { Map as MLMap, NavigationControl, AttributionControl, Marker, Popup, LngLatBounds, setWorkerUrl } from 'maplibre-gl';
+import { icon } from '../lib/icons.js';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import { MAP_STYLES, TERRAIN_TILES, NER_BOUNDS } from '../lib/config.js';
 
@@ -152,4 +153,22 @@ export function lineBounds(coords) {
   const b = new LngLatBounds(coords[0], coords[0]);
   for (const c of coords) b.extend(c);
   return b;
+}
+
+/**
+ * A "Re-centre" button that appears once the user has moved the map away.
+ * goHome() puts the view back; onAway() runs when the user takes over. Call away() after moving the map in code.
+ */
+export function addRecentre(map, host, goHome, onAway) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'recentre';
+  b.hidden = true;
+  b.innerHTML = `${icon('crosshair', 'icon-sm')} Re-centre`;
+  host.appendChild(b);
+  const away = () => { b.hidden = false; onAway?.(); };
+  // only gestures and the zoom buttons carry an original event; movements made in code do not
+  for (const ev of ['movestart', 'moveend']) map.on(ev, (e) => { if (e.originalEvent) away(); });
+  b.addEventListener('click', () => { b.hidden = true; goHome(); });
+  return { away, hide: () => { b.hidden = true; } };
 }

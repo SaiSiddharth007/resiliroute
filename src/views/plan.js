@@ -9,10 +9,11 @@ import { offlinePlan } from '../lib/offline.js';
 import { openReport } from '../lib/report.js';
 import { reverse } from '../lib/geocode.js';
 import {
-  createMap, installCorridors, corridorFeatures, setData, fc, addLayer, installAlerts, alertFeatures, installRadar, installTraffic,
+  createMap, addRecentre, installCorridors, corridorFeatures, setData, fc, addLayer, installAlerts, alertFeatures, installRadar, installTraffic,
   setVisible, lineBounds, Marker, Popup, RISK_COLOR,
 } from '../map/map.js';
 import { HazardLayer } from '../map/markers.js';
+import { NER_BOUNDS } from '../lib/config.js';
 import { VEHICLES, CARGO, REPORT_TYPES } from '../../shared/risk.js';
 import { QUICK_TRIPS, NODE_BY_ID } from '../../shared/places.js';
 import { decodePolyline, cumulativeKm, pointAtKm } from '../../shared/geo.js';
@@ -211,6 +212,15 @@ export async function mount(root, params) {
     });
   }
 
+  // back to the whole trip: the planned routes, else start and destination, else the region
+  function goHome() {
+    const w = window.innerWidth < 860 ? 30 : 70;
+    if (S.result) map.fitBounds(lineBounds(S.result.routes.flatMap((r) => r.coords)), { padding: w, bearing: 0, pitch: 0, duration: 700 });
+    else if (S.from && S.to) map.fitBounds(lineBounds([[S.from.lon, S.from.lat], [S.to.lon, S.to.lat]]), { padding: 80, maxZoom: 9, bearing: 0, pitch: 0, duration: 600 });
+    else map.fitBounds(NER_BOUNDS, { padding: 40, bearing: 0, pitch: 0, duration: 700 });
+  }
+  const recentre = addRecentre(map, $('.map-stage', root), goHome);
+
   function drawOD() {
     odMarkers.forEach((m) => m.remove());
     odMarkers = [];
@@ -221,7 +231,7 @@ export async function mount(root, params) {
       el.className = 'od-marker' + (k === 'to' ? ' to' : '');
       odMarkers.push(new Marker({ element: el }).setLngLat([p.lon, p.lat]).addTo(map));
     }
-    if (S.from && S.to && !S.result) map.fitBounds(lineBounds([[S.from.lon, S.from.lat], [S.to.lon, S.to.lat]]), { padding: 80, maxZoom: 9, duration: 600 });
+    if (S.from && S.to && !S.result) { recentre.hide(); goHome(); }
     else if (S.from && !S.to) map.flyTo({ center: [S.from.lon, S.from.lat], zoom: 8 });
   }
 
@@ -434,7 +444,7 @@ export async function mount(root, params) {
     } else if (S.tab === 'hazards') {
       el.innerHTML = `<div class="panel-section">${r.hazards.length ? r.hazards.map((h) => `<div class="list-item" data-ll="${h.lon},${h.lat}" style="cursor:pointer"><span class="km">km ${h.km}</span><div style="flex:1"><div class="t">${esc(h.title)}</div><div class="d">${esc(h.source)}${h.severity ? ' · ' + esc(h.severity) : ''}${h.t ? ' · when you pass ' + fmtTime(h.t) : ''}${h.confidence ? ` · ${Math.round(h.confidence * 100)}% confidence` : ''}</div>${h.detail ? `<div class="d" style="margin-top:4px">${esc(h.detail)}</div>` : ''}</div></div>`).join('') : `<div class="empty">${icon('shield')}No official alerts or driver reports on this route right now.</div>`}</div>
         <div class="panel-section" style="border-bottom:0"><button class="btn btn-sm" id="rep-here">${icon('report', 'icon-sm')} Report something on this route</button></div>`;
-      $$('[data-ll]', el).forEach((x) => x.addEventListener('click', () => map.flyTo({ center: x.dataset.ll.split(',').map(Number), zoom: 11 })));
+      $$('[data-ll]', el).forEach((x) => x.addEventListener('click', () => { map.flyTo({ center: x.dataset.ll.split(',').map(Number), zoom: 11 }); recentre.away(); }));
       $('#rep-here', el).addEventListener('click', reportAtMe);
     } else if (S.tab === 'weather') {
       el.innerHTML = r.checkpoints.length ? `<div class="panel-section"><div class="label" style="margin-bottom:10px">Weather when you pass each point</div><div class="timeline">${r.checkpoints.map((c) => `<div class="tl"><div class="time">${fmtTime(c.t)}</div><div class="place">${esc(c.place || 'km ' + c.km)}</div><div class="w">${icon(c.rain >= 2.5 ? 'rain' : c.vis != null && c.vis < 1000 ? 'fog' : 'sun', 'icon-sm')}${esc(c.label || '—')}</div><div class="muted num" style="font-size:11.5px;margin-top:2px">${c.rain} mm/h · ${c.rain24} mm/24h${c.temp != null ? ` · ${Math.round(c.temp)}°` : ''}</div><div style="margin-top:6px"><span class="badge badge-${riskId(c.risk)}">risk ${c.risk}</span></div></div>`).join('')}</div></div><div class="panel-section muted" style="font-size:12.5px;border-bottom:0">Hourly forecast from Open-Meteo (best-match global & regional models), sampled at the exact hour your vehicle reaches each checkpoint.</div>` : `<div class="empty">${icon('offline')}Weather timing needs a connection. Re-plan when you have signal.</div>`;
@@ -522,7 +532,7 @@ export async function mount(root, params) {
     setData(map, 'bridges', fc((sel.bridges.list || []).map((b) => ({ type: 'Feature', properties: { limit: !!(b[4] && b[4] < R.request.weightT), name: b[5] || 'Bridge' }, geometry: { type: 'Point', coordinates: [b[1], b[2]] } }))));
     setVisible(map, 'bridges', S.layers.bridges);
     if (map.getLayer('corridors')) { map.setPaintProperty('corridors', 'line-opacity', 0.18); map.setPaintProperty('corridors-casing', 'line-opacity', 0.2); }
-    if (fit) map.fitBounds(lineBounds(R.routes.flatMap((r) => r.coords)), { padding: window.innerWidth < 860 ? 30 : 70, duration: 700 });
+    if (fit) { recentre.hide(); goHome(); }
   }
 
   /** A clickable time bubble on each route, placed where that road is furthest from the others. */
@@ -600,6 +610,7 @@ export async function mount(root, params) {
       const el = document.createElement('div'); el.className = 'me-marker';
       meMarker = new Marker({ element: el }).setLngLat([p.lon, p.lat]).addTo(map);
       map.flyTo({ center: [p.lon, p.lat], zoom: 11 });
+      recentre.away();
     } catch { toast('Location unavailable — allow location access in your browser.', { type: 'err' }); }
   });
   async function reportAtMe() {
