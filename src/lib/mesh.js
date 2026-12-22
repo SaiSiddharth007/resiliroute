@@ -84,10 +84,26 @@ export const mesh = {
     await send('fleet', payload);
     return payload;
   },
-  ack(sosId) { return send('fleet', { v: 1, kind: 'ack', ref: sosId, by: store.device, t: Date.now() }); },
+  /** Control room only. Throws unless the server accepted it, so an SOS never looks handled when it is not. */
+  ack(sosId) { return post('fleet', [{ v: 1, kind: 'ack', ref: sosId, by: store.device, t: Date.now() }]); },
+
+  /** Driver side: wait for the control room to acknowledge one SOS. Returns a stop function. */
+  watchAck(sosId, onAck, every = 10000) {
+    let stopped = false, timer;
+    const tick = async () => {
+      try {
+        const d = await fetch(`/api/mesh?ack=${encodeURIComponent(sosId)}`).then((r) => r.json());
+        if (stopped) return;
+        if (d.acknowledged) return onAck(d.acknowledged);
+      } catch {}
+      if (!stopped) timer = setTimeout(tick, every);
+    };
+    timer = setTimeout(tick, 3000);
+    return () => { stopped = true; clearTimeout(timer); };
+  },
 
   /** Poll a channel for new messages. Returns an unsubscribe function. */
-  subscribe(channel, onMsg, { sinceMs = Date.now() - 12 * 3600e3, every = 6000, background = false } = {}) {
+  subscribe(channel, onMsg, { sinceMs = Date.now() - 12 * 3600e3, every = 6000, background = false, onDenied } = {}) {
     let since = sinceMs, stopped = false, timer;
     const seen = new Map();
     const tick = async () => {
@@ -95,6 +111,7 @@ export const mesh = {
       try {
         if (navigator.onLine && (background || document.visibilityState !== 'hidden')) {
           const res = await fetch(`/api/mesh?channel=${channel}&since=${since}`);
+          if (res.status === 401) { stopped = true; return onDenied?.(); }
           const d = await res.json();
           for (const m of d.messages || []) {
             const key = `${m._id}@${m.t}`;

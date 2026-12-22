@@ -320,6 +320,8 @@ export function startNavigation({ route, request, onReplan }) {
     const st = store.settings;
     S.deadmanSnoozeUntil = (S.sim ? simClock() : Date.now()) + 120 * 60e3; // no repeat check-ins after an SOS
     S.sos = await mesh.sos({ lat: p.lat, lon: p.lon, tripId, reason, name: st.driverName, vehicleNo: st.vehicleNo, phone: st.emergencyPhone, routeName: route.name, speed: S.speed, auto, demo: !!S.sim });
+    stopAckWatch();
+    stopAckWatch = mesh.watchAck(S.sos.id, onAck);
     say(auto ? 'S O S sent to the control room with your location.' : 'S O S sent.', { force: true });
     const sms = st.emergencyPhone ? `sms:${st.emergencyPhone}?body=${encodeURIComponent(`SOS from ResiliRoute: ${reason}. My location: https://maps.google.com/?q=${p.lat.toFixed(5)},${p.lon.toFixed(5)}`)}` : null;
     modal((box, close) => {
@@ -331,14 +333,13 @@ export function startNavigation({ route, request, onReplan }) {
       box.querySelector('[data-x]').addEventListener('click', close);
     });
   }
-  const unsubAck = mesh.subscribe('fleet', (m) => {
-    if (m.kind === 'ack' && S.sos && m.ref === S.sos.id) {
-      const line = document.getElementById('ackline');
-      if (line) { line.className = 'adv ok'; line.innerHTML = `${icon('ok')}<div>Control room acknowledged your SOS at ${fmtTime(m.t)}.</div>`; }
-      toast('Control room acknowledged your SOS.', { type: 'ok', ms: 8000 });
-      say('The control room has acknowledged your S O S.', { force: true });
-    }
-  }, { sinceMs: Date.now() - 60e3, every: 10000 });
+  let stopAckWatch = () => {};
+  function onAck(t) {
+    const line = document.getElementById('ackline');
+    if (line) { line.className = 'adv ok'; line.innerHTML = `${icon('ok')}<div>Control room acknowledged your SOS at ${fmtTime(t)}.</div>`; }
+    toast('Control room acknowledged your SOS.', { type: 'ok', ms: 8000 });
+    say('The control room has acknowledged your S O S.', { force: true });
+  }
 
   // ——— trip sharing (heartbeats) ———
   function heartbeat(now) {
@@ -405,7 +406,7 @@ export function startNavigation({ route, request, onReplan }) {
     if (!S.arrived) mesh.tripEnd(tripId, 'ended');
     if (watchId != null) navigator.geolocation.clearWatch(watchId);
     clearTimeout(S.simTimer);
-    unsubAck();
+    stopAckWatch();
     wake?.release?.().catch(() => {});
     document.removeEventListener('visibilitychange', onVis);
     speechSynthesis?.cancel?.();

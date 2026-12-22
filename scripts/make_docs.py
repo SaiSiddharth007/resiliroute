@@ -125,7 +125,7 @@ def arch_diagram():
     cw = (W - 40) / 3
     box(0, 120, cw, 150, 'Open data sources', ['OpenStreetMap · OSRM · Overpass', 'Open-Meteo forecast & archive', 'NASA POWER · NASA EONET', 'NDMA SACHET (IMD / SDMA CAP)', 'GDACS · USGS earthquakes', 'AWS terrain tiles · OpenFreeMap', 'RainViewer · Photon', 'TomTom traffic (optional key)'], SAGE, INK, INK2)
     box(cw + 20, 120, cw, 150, 'Vercel · Mumbai (bom1)', ['api/index.js → one function', '/route  engine.js (A* + scoring)', '/corridors  live corridor board', '/hazards  merged hazard feed', '/insights  history & climate', '/mesh  driver reports, trips, SOS', '/traffic · /health', 'CDN-cached static PWA (Vite)'], FOREST)
-    box(2 * cw + 40, 120, cw, 150, 'Clients (no login)', ['Planner — ranked routes', 'Drive mode — voice, re-route,', '   dead-man switch, SOS', 'Live operations — control room', 'Insights — history & climate', 'Offline: on-device A* over', '   cached corridor network', 'Installable PWA'], CORAL)
+    box(2 * cw + 40, 120, cw, 150, 'Clients (drivers: no login)', ['Planner — ranked routes', 'Drive mode — voice, re-route,', '   dead-man switch, SOS', 'Live operations — control room', 'Insights — history & climate', 'Offline: on-device A* over', '   cached corridor network', 'Installable PWA'], CORAL)
     box(0, 0, cw, 95, 'Build-time network (scripts/)', ['build-network.js: 38 corridors,', '4,841 km, 1-km terrain profile,', '10,978 OSM bridges, 2014-25', 'rainfall climatology'], colors.HexColor('#eef0e8'), INK, INK2)
     box(cw + 20, 0, cw, 95, 'GitHub Actions · hourly', ['collect.js: corridor snapshot,', 'daily risk index, archive of', 'driver reports → data branch', '(backfill.js seeded 120 days)'], FOREST3)
     box(2 * cw + 40, 0, cw, 95, 'GitHub data branch', ['history/daily.json', 'history/recent.json', 'history/snapshots-*.ndjson', 'history/reports/*'], colors.HexColor('#eef0e8'), INK, INK2)
@@ -143,7 +143,7 @@ story.append(PageBreak())
 # 1 Overview
 story += [P('1 · OVERVIEW', 'eyebrow'), P('What ResiliRoute is', 'h1'),
           P('ResiliRoute is a working web application that plans routes for drivers and logistics operators in the North Eastern Region (NER). The goal is to <b>move essential cargo safely when weather, terrain and disasters disrupt mountain roads</b>.'),
-          P(f'Anyone can use it straight away. There is no login and no app-store install. It runs in a phone or desktop browser and can be installed as a Progressive Web App. Live at <b>{LIVE}</b>; source at <b>{REPO}</b>.')]
+          P(f'Anyone can use it straight away. Drivers need no login and no app-store install; only the control room has a PIN. It runs in a phone or desktop browser and can be installed as a Progressive Web App. Live at <b>{LIVE}</b>; source at <b>{REPO}</b>.')]
 story.append(table([
     ['Capability', 'What the user gets'],
     ['Resilient route planning', 'Up to four real road alternatives, ranked by a time-versus-risk trade-off the driver controls. Each route shows ETA, distance, a 0–100 risk score, diesel litres and cost, CO2, climb, bridges and plain-language advisories.'],
@@ -154,7 +154,7 @@ story.append(table([
     ['Driver hazard mesh', 'One-tap reports (landslide, blockage, flood, accident, bridge limit, fog, traffic, road work). Reports are queued offline, confirmed or cleared by other drivers, and confidence-weighted.'],
     ['Drive mode', 'Turn-by-turn guidance with voice, warnings before reported hazards, automatic re-routing when off route, screen wake-lock, and a demo simulator.'],
     ['Dead-man switch & SOS', 'If the vehicle stops unexpectedly, the app asks the driver to check in. With no answer, it sends an SOS with the last position. The control room sees the vehicle, a search corridor along the road ahead, and can acknowledge back to the driver.'],
-    ['Live operations', 'Control-room dashboard: vehicles on trips, SOS queue, hazard feed, corridor table, rain radar, earthquakes, desktop alerts and alarm sound.'],
+    ['Live operations', 'PIN-protected control-room dashboard: vehicles on trips, SOS queue, hazard feed, corridor table, rain radar, earthquakes, desktop alerts and alarm sound.'],
     ['Insights (history)', 'Daily corridor risk index, 12 months of rainfall, 2014–2025 monsoon calendar, earthquakes since 2000, past floods and cyclones, and the hourly snapshot log.'],
     ['Offline resilience', 'The corridor network (289 kB) is stored on the device. Without signal, routing falls back to A* on the phone using the last downloaded link risks.'],
 ], [42 * mm, W - 42 * mm]))
@@ -264,14 +264,15 @@ story += [Spacer(1, 6), P('fuel (L) = km/100 × L/100km + GVW·g·ascent / (0.33
           P('<b>IMD rainfall categories</b> (24 h): light 2.5–15.5 mm, moderate 15.6–64.4, heavy 64.5–115.5, very heavy 115.6–204.4, extremely heavy ≥ 204.5 mm.')]
 
 # 6 API
-story += [PageBreak(), P('6 · BACKEND', 'eyebrow'), P('API reference', 'h1'), P(f'Base URL: <b>{LIVE}/api</b>. JSON over HTTPS, CORS-enabled, no authentication.')]
+story += [PageBreak(), P('6 · BACKEND', 'eyebrow'), P('API reference', 'h1'), P(f'Base URL: <b>{LIVE}/api</b>. JSON over HTTPS, CORS-enabled. No sign-in is needed, except for trip and SOS data (control-room PIN).')]
 story.append(table([
     ['Endpoint', 'Purpose', 'Request / response', 'Caching'],
     ['POST /route', 'Plan, score and rank routes', 'Body: from {lat, lon, label}, to, vehicle (car | lcv | truck | multi | tanker | bus), weightT, cargo (general | perishable | medical | relief | fuel), clockH, departAt (ISO, ≤ 48 h), safety 0–1, fuelPrice. Returns routes[] (name, distanceKm, etaMin, arrival, breakdown, score, risk, components, terrain, bridges, fuel, hazards, checkpoints, profile, riskKm, encoded geometry, steps, advisories, tags), advisor, sources.', 'none'],
     ['GET /corridors', 'Live corridor board', 'links[] with riskNow, rainRisk, riskPeak, peakAt, rain72/24/past24, maxIntensity, minVis, alerts, reports, blocked, trafficDelayMin, status; plus summary.', 'CDN 10 min'],
     ['GET /hazards', 'Merged live hazards', 'official[] (CAP with polygons), eonet[], gdacs[], quakes[], crowd[] (folded driver reports), status per source. ?fresh=1 bypasses caches.', 'CDN 90 s'],
     ['GET /insights', 'History and climate', 'kind=history (daily index + hourly snapshots), kind=quakes (since 2000), kind=events (since 2010), kind=rain&amp;link=ID (12 months + climatology).', 'CDN 10 min – 12 h'],
-    ['GET|POST /mesh', 'Driver mesh', 'POST {channel: reports | fleet, messages[]} — validated, bounded to NER, rate-limited (120 per min per IP). GET ?channel=&amp;since=ms returns messages.', 'none'],
+    ['GET|POST /mesh', 'Driver mesh', 'POST {channel: reports | fleet, messages[]}: validated, bounded to NER, rate-limited (120 per min per IP), no sign-in. GET ?channel=reports is public. GET ?channel=fleet (trips, SOS) and posting an acknowledgement need a control-room session. GET ?ack=ID tells a driver whether their SOS was acknowledged.', 'none'],
+    ['/ops', 'Control-room sign-in', 'GET status, POST {pin} to sign in, DELETE to sign out.', 'none'],
     ['GET /traffic', 'Traffic provider and tiles', 'No params: {provider}. ?z&amp;x&amp;y&amp;layer=flow | incidents: TomTom raster tile proxy (key stays server-side).', 'CDN 2 min'],
     ['GET /health', 'Status', 'Upstream source status, traffic provider, region.', 'none'],
 ], [24 * mm, 28 * mm, W - 70 * mm, 18 * mm]))
@@ -282,6 +283,7 @@ story += B(['<b>scripts/build-network.js</b> (one-off, re-runnable): OSRM geomet
             '<b>scripts/backfill.js</b>: 120 days of hourly rainfall per corridor (Open-Meteo ERA5 archive + recent analysis) turned into a daily rain-and-terrain risk index. Seeded history/daily.json.',
             '<b>scripts/collect.js</b> via <b>.github/workflows/collect.yml</b>, hourly: computes the live corridor board and appends a snapshot (risk now, 24-h peak, past/next 24-h rain, traffic delay, status). Rolls today\'s value into the daily index on the same rain-and-terrain basis as the backfill, archives driver reports, and commits to the <b>data</b> branch. The app reads it through raw.githubusercontent.com.',
             '<b>Driver mesh storage.</b> Reports, trips and SOS are written to Upstash Redis (store resiliroute-mesh, free plan, Mumbai). Polls are answered from an in-memory copy, and Redis is asked only for a small version counter every 12–30 s. One control-room screen open all month uses about 174K of the 500K free monthly commands. Driver reports stay live for up to 72 h and are archived hourly to the public data branch. Trips and SOS stay visible for 24 h; SOS and acknowledgements are also kept in a permanent Redis log that no public endpoint exposes. If Redis is down or over quota, messages are accepted in memory and written once it is back, because every device re-announces its live items every 60 s. Messages sent without signal wait on the device and are delivered by arrival time, so a late SOS still reaches screens that are already open.',
+            '<b>Control-room PIN.</b> The PIN is checked on the server and never sent to the browser. Signing in sets a signed, HttpOnly, 12-hour cookie that renews while the screen is open. One address gets 5 attempts per 15 minutes, and all addresses together 60. Drivers never need it: they can report hazards, share trips and send SOS without signing in. Trip and SOS responses are never stored in the browser cache.',
             '<b>Offline mode.</b> network.json and the last corridor board and hazards are cached on the device. When the network is unavailable, the planner runs A* over the corridor graph, pricing each link by its last known risk, and labels the result as an on-device estimate. The service worker caches the app shell, data and visited map tiles.'])
 
 # 8 Deployment
@@ -297,6 +299,7 @@ story.append(table([
     ['Redeploy', 'npx vercel deploy --prod (from the project folder)'],
     ['TOMTOM_API_KEY (optional)', 'Live and historic traffic per route plus the traffic map layer. Add as a Vercel environment variable and a GitHub Actions secret.'],
     ['KV_REST_API_URL / KV_REST_API_TOKEN', 'Redis storage for the driver mesh. Set in production by the Upstash integration; not used in local development.'],
+    ['OPS_PIN', 'Control-room PIN, at least 6 characters. Until it is set, Live operations stays locked. Changing it signs everyone out after a redeploy.'],
     ['RR_PUBLIC_URL (optional)', 'URL the collector archives driver reports from; defaults to the production URL.'],
 ], [44 * mm, W - 44 * mm]))
 
@@ -309,12 +312,13 @@ story += B(['Guwahati → Imphal returned three real alternative corridors: NH 2
             'Offline router: Guwahati → Aizawl produced the NH 6/NH 306 corridor via Shillong–Silchar and the Haflong alternative, with no live API calls.',
             'Production checks: all endpoints return 200 from bom1; all five live hazard sources report "ok"; a cold route plan takes about 4–7 s; two GitHub Actions collector runs succeeded and the data branch updated.',
             'Driver mesh storage on the live site: a test report and an SOS delivered 30 minutes late were returned correctly in 40 of 40 parallel reads, and again in 40 of 40 after a redeploy cleared server memory. Redis outage and recovery were tested against a local stand-in.',
+            'Control-room PIN: trip and SOS data was refused without a session, with forged cookies and with altered URLs; strangers could not acknowledge an SOS; of 20 simultaneous guesses, 5 were checked and 15 blocked; drivers could still send SOS without signing in.',
             'Layouts checked at 1440 px desktop and a 375 px phone, in day and night themes.'])
 
 # 10 Limitations
 story += [CondPageBreak(60 * mm), P('10 · HONEST LIMITS', 'eyebrow'), P('Limitations and roadmap', 'h1')]
 story += B(['<b>Traffic</b> is a labelled pattern model until a TomTom (or similar) key is configured. Integration code is in place but untested without a key.',
-            '<b>Control-room access</b>: Live operations has no login. Anyone with the link can see an SOS sender\'s name, vehicle number, phone and position, and can acknowledge an SOS. Add a control-room PIN before real drivers use it.',
+            '<b>Control-room access</b> is one shared PIN, so the log cannot show which operator acknowledged an SOS. Individual operator accounts would be needed for that.',
             '<b>Redis free plan</b> (500K commands a month) suits demos and pilots. A large live fleet needs a paid plan.',
             '<b>Risk thresholds</b> use a global landslide threshold (Caine 1980) and expert weights. They have not been calibrated against a ground-truth NER landslide and closure inventory. With district or BRO closure records, the weights can be fitted (for example by gradient boosting).',
             '<b>Bridges</b>: OpenStreetMap rarely records load ratings in the NER (2 of 10,978 bridges). Limits come mainly from driver reports and posted signs.',

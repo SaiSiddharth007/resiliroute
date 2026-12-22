@@ -7,9 +7,10 @@ import traffic from '../server/routes/traffic.js';
 import health from '../server/routes/health.js';
 import insights from '../server/routes/insights.js';
 import mesh from '../server/routes/mesh.js';
+import ops from '../server/routes/ops.js';
 import { send } from '../server/http.js';
 
-const ROUTES = { route, corridors, hazards, traffic, health, insights, mesh };
+const ROUTES = { route, corridors, hazards, traffic, health, insights, mesh, ops };
 
 export default async function handler(req, res) {
   const url = new URL(req.url, 'http://localhost');

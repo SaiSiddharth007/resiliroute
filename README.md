@@ -13,7 +13,7 @@
 - **Driver mesh.** One-tap hazard reports: landslide, blockage, flood, accident, bridge limit, fog, traffic. Reports made offline are queued and sent when signal returns. Other drivers can confirm or clear a report, and confidence decays with age.
 - **Drive mode.** Turn-by-turn guidance with voice (Web Speech), warnings before reported hazards, off-route re-routing, and wake lock.
 - **Dead-man switch and SOS.** If the vehicle stops unexpectedly, the app asks the driver to check in. With no answer, it sends an SOS with the last position, and the control room sees a search corridor along the route ahead.
-- **Live operations dashboard.** Vehicles on trips, SOS alerts with acknowledgement, the hazard feed, a corridor table, rain radar and earthquakes.
+- **Live operations dashboard (PIN-protected).** Vehicles on trips, SOS alerts with acknowledgement, the hazard feed, a corridor table, rain radar and earthquakes.
 - **Insights.** A daily corridor risk index, 12 months of rainfall, a monsoon calendar (2014–2025), earthquakes since 2000, past disasters, and the hourly snapshot log.
 - **Offline-first PWA.** The corridor network is stored on the phone, so routing falls back to on-device A* with the last known link risks when there is no signal.
 
@@ -25,6 +25,7 @@ api/index.js              One Vercel function → server/routes/* (route, corrid
 server/engine.js          Candidate generation, time-aware link-cost scoring, ranking, departure advisor
 server/corridors.js       Live corridor board (dynamic network update)
 server/sources/*          Weather, NDMA SACHET, EONET, GDACS, USGS, OSRM, terrain tiles, TomTom
+server/opsauth.js         Control-room PIN: sessions and guess limiting
 server/meshstore.js       Driver mesh store: Upstash Redis with an in-memory copy and automatic fallback
 shared/                   Isomorphic: geo maths, A* corridor graph, risk model, places
 scripts/build-network.js  Builds the study-zone network (OSM geometry, terrain, bridges, climatology)
@@ -69,12 +70,13 @@ npm run dev        # http://localhost:5173 — front end + API
 
 Rebuild the network dataset with `npm run build:network`.
 
-## Configuration (all optional)
+## Configuration
 
 | Variable | Effect |
 | --- | --- |
 | `TOMTOM_API_KEY` | Live and historic traffic per route, plus a live traffic map layer. Without it, a calibrated time-of-day pattern model is used and labelled as such. |
 | `KV_REST_API_URL`, `KV_REST_API_TOKEN` | Redis storage for driver reports, trips and SOS. Set in production by the Upstash store `resiliroute-mesh` (free plan, Mumbai). Without them, or if Redis is unreachable, the app runs from memory, which is not shared between server instances. |
+| `OPS_PIN` | PIN for Live operations, at least 6 characters. Until it is set, the control room stays locked. Changing it signs everyone out. |
 | `RR_PUBLIC_URL` | Public URL the hourly collector archives driver reports from. |
 
 > ResiliRoute is an advisory tool. Always follow instructions from NDMA, SDMAs, district administration and traffic police. Emergency: **112** · NHAI highway helpline **1033**.

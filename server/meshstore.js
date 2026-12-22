@@ -85,6 +85,7 @@ const sync = { reports: { at: 0, version: null, busy: null }, fleet: { at: 0, ve
 const saved = { reports: new Map(), fleet: new Map() }; // _id → t known to be in Redis
 let lastError = null;
 
+export { redis as kv };
 async function redis(commands) {
   const res = await fetch(`${KV_URL()}/pipeline`, {
     method: 'POST', headers: { Authorization: `Bearer ${KV_TOKEN()}`, 'Content-Type': 'application/json' },

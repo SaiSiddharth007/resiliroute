@@ -3,6 +3,7 @@
 import { icon, REPORT_ICON } from '../lib/icons.js';
 import { api, loadNetwork } from '../lib/api.js';
 import { mesh } from '../lib/mesh.js';
+import { control } from '../lib/control.js';
 import { esc, ago, fmtTime, fmtDur, riskHex, fmtKm } from '../lib/format.js';
 import { toast, $, $$, modal } from '../lib/ui.js';
 import { createMap, installCorridors, corridorFeatures, setData, fc, addLayer, installAlerts, alertFeatures, installQuakes, Marker, Popup, setVisible, installRadar } from '../map/map.js';
@@ -12,7 +13,45 @@ import { decodePolyline } from '../../shared/geo.js';
 
 const SEV_COLOR = { Extreme: '#9b1c1c', Severe: '#d4552b', Moderate: '#cf8d22', Minor: '#6f7d86', Unknown: '#6f7d86' };
 
+/** PIN screen first; the control room mounts only once the server confirms a session. */
 export async function mount(root) {
+  let cleanup = null, gone = false;
+  const open = () => { cleanup = mountRoom(root, (note = 'Your session has ended. Enter the PIN to keep receiving SOS alerts.') => gate(note)); };
+  const gate = async (note = '') => {
+    cleanup?.();
+    cleanup = null;
+    root.innerHTML = '';
+    let st = null;
+    try { st = await control.status(); } catch {}
+    if (gone) return;
+    if (st?.signedIn) return open();
+    const locked = st && !st.configured;
+    root.innerHTML = `<div class="gate"><form class="gate-card" id="gform">
+      <div class="gate-ico">${icon('shield', 'icon-lg')}</div>
+      <h1>Control room</h1>
+      <p>${esc(locked ? 'No PIN has been set yet, so the control room is locked. SOS alerts are still being received and saved.' : note || 'Live vehicles and SOS alerts include drivers\u2019 names, phone numbers and locations. Enter the PIN to continue.')}</p>
+      ${locked ? '' : `<div class="field"><label for="gpin">Control-room PIN</label><input class="input" id="gpin" type="password" autocomplete="current-password" maxlength="64" required></div>
+      <div class="gate-err" id="gerr" role="alert"></div>
+      <button class="btn btn-primary btn-lg" type="submit">Unlock</button>`}
+      <a href="/plan" data-link>Drivers: plan a route, no PIN needed</a>
+    </form></div>`;
+    const input = $('#gpin', root), err = $('#gerr', root);
+    input?.focus();
+    $('#gform', root).addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!input) return;
+      const btn = $('button', root);
+      btn.disabled = true;
+      err.textContent = '';
+      try { await control.signIn(input.value); if (!gone) open(); }
+      catch (ex) { err.textContent = ex.message; btn.disabled = false; input.select(); }
+    });
+  };
+  await gate();
+  return () => { gone = true; cleanup?.(); };
+}
+
+function mountRoom(root, onDenied) {
   root.innerHTML = `
   <div class="ops-shell">
     <div class="map-stage" style="position:relative">
@@ -27,7 +66,7 @@ export async function mount(root) {
       <div class="panel-section" style="padding-bottom:14px">
         <div class="row" style="justify-content:space-between">
           <div><div class="eyebrow">Control room</div><h3 style="font-size:20px;margin-top:4px">Live operations</h3></div>
-          <span class="badge badge-low" id="o-upd">${icon('radio', 'icon-sm')} Connecting</span>
+          <div class="row"><span class="badge badge-low" id="o-upd">${icon('radio', 'icon-sm')} Connecting</span><button class="btn btn-sm" id="o-lock">Lock</button></div>
         </div>
       </div>
       <div class="tiles">
@@ -119,10 +158,10 @@ export async function mount(root) {
       if (!S.sos.has(m.id)) {
         S.sos.set(m.id, m);
         if (Date.now() - (m.rx || m.t) < 10 * 60e3 && alive) {
-          toast(`SOS — ${m.vehicleNo || m.name || 'driver'}: ${m.reason}`, { type: 'err', ms: 10000 });
+          toast(`${m.demo ? 'Demo SOS' : 'SOS'} — ${m.vehicleNo || m.name || 'driver'}: ${m.reason}`, { type: 'err', ms: 10000 });
           try { navigator.vibrate?.([300, 150, 300]); } catch {}
           if (S.sound) beep();
-          try { if (Notification.permission === 'granted') new Notification('ResiliRoute SOS', { body: `${m.vehicleNo || m.name || 'Driver'}: ${m.reason}`, tag: m.id, requireInteraction: true }); } catch {}
+          try { if (Notification.permission === 'granted') new Notification(m.demo ? 'ResiliRoute demo SOS' : 'ResiliRoute SOS', { body: `${m.vehicleNo || m.name || 'Driver'}: ${m.reason}`, tag: m.id, requireInteraction: true }); } catch {}
         }
       }
     } else if (m.kind === 'ack') S.acks.add(m.ref);
@@ -134,7 +173,8 @@ export async function mount(root) {
     fleetPending = true;
     requestAnimationFrame(() => { fleetPending = false; paintFleet(); });
   }
-  const unsub = mesh.subscribe('fleet', onFleet, { every: 5000, background: true });
+  const unsub = mesh.subscribe('fleet', onFleet, { every: 5000, background: true, onDenied });
+  $('#o-lock', root).addEventListener('click', async () => { try { await control.signOut(); onDenied(''); } catch { toast('Could not lock. Check your connection and try again.', { type: 'err' }); } });
 
   function tripState(t) {
     if (t.ended) return 'ended';
@@ -209,7 +249,8 @@ export async function mount(root) {
       <div class="d">${esc(s.vehicleNo || '')} ${esc(s.name || '')}<br>${esc(s.routeName || '')}<br>${s.lat.toFixed(5)}, ${s.lon.toFixed(5)}${s.phone ? `<br>Contact: <a href="tel:${esc(s.phone)}">${esc(s.phone)}</a>` : ''}</div>
       <div class="row">${acked ? '<span class="badge badge-low">Acknowledged</span>' : '<button class="btn btn-sm btn-danger" data-ack>Acknowledge</button>'}<a class="btn btn-sm" target="_blank" rel="noopener" href="https://www.google.com/maps?q=${s.lat},${s.lon}">Maps ${icon('ext', 'icon-sm')}</a></div></div>`).addTo(map);
     pop.getElement().querySelector('[data-ack]')?.addEventListener('click', async () => {
-      await mesh.ack(s.id);
+      try { await mesh.ack(s.id); }
+      catch { return toast('Not acknowledged. Check your connection or PIN session, then try again.', { type: 'err', ms: 8000 }); }
       S.acks.add(s.id);
       pop.remove();
       toast('Acknowledgement sent to the driver.', { type: 'ok' });
