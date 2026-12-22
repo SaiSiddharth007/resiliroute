@@ -6,4 +6,3 @@ dist
 *.log
 scripts/.cache-network.json
 scripts/.bridges-overpass.json
-.claude/
