@@ -1,8 +1,9 @@
 // Central configuration. Secrets only ever come from environment variables.
 
-export const REPO = process.env.RR_REPO || 'omg-boy/resiliroute';
+// The repository moved accounts; the old address stays as a fallback for the history log.
+export const REPOS = [process.env.RR_REPO, 'SaiSiddharth007/resiliroute', 'omg-boy/resiliroute'].filter(Boolean);
 export const DATA_BRANCH = 'data';
-export const RAW_BASE = `https://raw.githubusercontent.com/${REPO}/${DATA_BRANCH}`;
+export const rawUrls = (file) => REPOS.map((r) => `https://raw.githubusercontent.com/${r}/${DATA_BRANCH}/${file}`);
 
 // Public URL of the deployed app (used by the hourly collector to archive driver reports).
 export const PUBLIC_URL = process.env.RR_PUBLIC_URL || 'https://resiliroute-ner.vercel.app';

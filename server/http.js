@@ -42,6 +42,13 @@ export async function fetchText(url, { timeout = 12000, retries = 1, ...opts } =
   throw lastErr;
 }
 
+/** First URL that answers wins; used where a file may live at one of several addresses. */
+export async function fetchFirstJSON(urls, opts) {
+  let err;
+  for (const u of urls) { try { return await fetchJSON(u, opts); } catch (e) { err = e; } }
+  throw err;
+}
+
 /** Tiny in-memory TTL cache that also de-duplicates concurrent loads. Lives per warm instance. */
 const store = new Map();
 export async function cached(key, ttlMs, loader) {

@@ -11,8 +11,8 @@
 //
 // Live windows: reports 72 h, trips/SOS 24 h. SOS and acknowledgements are additionally kept in a
 // permanent Redis log (rr:sos-log) that no public endpoint exposes.
-import { fetchJSON, cached, invalidate } from './http.js';
-import { RAW_BASE } from './config.js';
+import { fetchFirstJSON, cached, invalidate } from './http.js';
+import { rawUrls } from './config.js';
 import { NER_BBOX, inBbox } from '../shared/geo.js';
 import { REPORT_TYPES } from '../shared/risk.js';
 
@@ -69,7 +69,7 @@ async function seed() {
   if (seeded) return;
   seeded = true;
   try {
-    const d = await fetchJSON(`${RAW_BASE}/history/reports/recent.json`, { timeout: 6000, retries: 0 });
+    const d = await fetchFirstJSON(rawUrls('history/reports/recent.json'), { timeout: 6000, retries: 0 });
     for (const m of d.messages || []) { const c = clean('reports', m, Date.now()); if (c && !mem.reports.has(c._id)) mem.reports.set(c._id, c); }
   } catch {}
 }

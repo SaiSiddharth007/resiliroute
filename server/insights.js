@@ -1,8 +1,8 @@
 // Historical intelligence: recorded corridor history (GitHub data branch), earthquakes since 2000,
 // past disaster events, and the last 12 months of rainfall per corridor.
 import network from './data/network.js';
-import { fetchJSON, cached } from './http.js';
-import { RAW_BASE } from './config.js';
+import { fetchJSON, fetchFirstJSON, cached } from './http.js';
+import { rawUrls } from './config.js';
 import { NER_BBOX, inBbox } from '../shared/geo.js';
 
 const B = NER_BBOX;
@@ -10,8 +10,8 @@ const B = NER_BBOX;
 export async function recordedHistory() {
   return cached('history', 10 * 60e3, async () => {
     const [daily, recent] = await Promise.all([
-      fetchJSON(`${RAW_BASE}/history/daily.json`, { timeout: 10000, retries: 1 }).catch(() => null),
-      fetchJSON(`${RAW_BASE}/history/recent.json`, { timeout: 10000, retries: 1 }).catch(() => null),
+      fetchFirstJSON(rawUrls('history/daily.json'), { timeout: 10000, retries: 1 }).catch(() => null),
+      fetchFirstJSON(rawUrls('history/recent.json'), { timeout: 10000, retries: 1 }).catch(() => null),
     ]);
     return { daily, recent };
   });
