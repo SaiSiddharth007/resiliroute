@@ -181,8 +181,8 @@ story.append(table([
     ['Maps', 'OpenFreeMap vector tiles (positron / dark styles), AWS terrain tiles as hillshade', 'Basemap tinted to the brand palette; hillshade shows the terrain behind the risk scores.'],
     ['Back end', 'Node.js 22 on Vercel Functions, region bom1 (Mumbai)', 'One function (api/index.js) dispatches every endpoint, so warm caches and mesh state are shared. Max duration 60 s. Responses are CDN-cached where safe.'],
     ['Shared logic', 'Isomorphic JS in shared/', 'Geo maths, the A* corridor graph and the risk model run identically on the server and in the browser (offline mode).'],
-    ['Pipelines', 'GitHub Actions (cron 7 * * * *)', 'Hourly collector writes the history log to the repository\'s data branch. No database is needed for history.'],
-    ['Storage', 'GitHub data branch; device localStorage; in-memory soft state (optional Redis)', 'Driver mesh uses Upstash/Vercel KV when KV_REST_API_URL and KV_REST_API_TOKEN are set; otherwise self-healing soft state (section 7).'],
+    ['Pipelines', 'GitHub Actions (cron 7 * * * *)', 'Hourly collector writes the history log to the repository\'s data branch.'],
+    ['Storage', 'Upstash Redis (free plan, Mumbai) for the driver mesh; GitHub data branch for history; device localStorage', 'Driver reports, trips and SOS are stored in Redis with an in-memory copy for fast reads. If Redis is unreachable, the app falls back to memory (section 7).'],
 ], [24 * mm, 62 * mm, W - 86 * mm]))
 
 # 4 Data sources
@@ -281,7 +281,7 @@ story += [P('7 · DATA PIPELINES', 'eyebrow'), P('History, storage and the drive
 story += B(['<b>scripts/build-network.js</b> (one-off, re-runnable): OSRM geometry for 38 links; elevation every 1 km from terrain tiles; grade, relief, susceptibility and realistic speed per km; bridges matched within 40 m of each link; NASA POWER climatology at two points per link. Writes public/data/network.json (browser and offline use) and server/data/*.js.',
             '<b>scripts/backfill.js</b>: 120 days of hourly rainfall per corridor (Open-Meteo ERA5 archive + recent analysis) turned into a daily rain-and-terrain risk index. Seeded history/daily.json.',
             '<b>scripts/collect.js</b> via <b>.github/workflows/collect.yml</b>, hourly: computes the live corridor board and appends a snapshot (risk now, 24-h peak, past/next 24-h rain, traffic delay, status). Rolls today\'s value into the daily index on the same rain-and-terrain basis as the backfill, archives driver reports, and commits to the <b>data</b> branch. The app reads it through raw.githubusercontent.com.',
-            '<b>Driver mesh storage.</b> With KV_REST_API_URL and KV_REST_API_TOKEN (Upstash / Vercel KV) set, messages are stored durably in Redis (sorted set + hash, TTL-pruned). Without them, the server keeps <i>soft state</i> in memory. Every device re-announces its live items (its reports, the current trip heartbeat, any unacknowledged SOS) every 60 s. The server seeds driver reports from the hourly archive after a restart. Messages sent without signal wait in an on-device outbox.',
+            '<b>Driver mesh storage.</b> Reports, trips and SOS are written to Upstash Redis (store resiliroute-mesh, free plan, Mumbai). Polls are answered from an in-memory copy, and Redis is asked only for a small version counter every 12–30 s. One control-room screen open all month uses about 174K of the 500K free monthly commands. Driver reports stay live for up to 72 h and are archived hourly to the public data branch. Trips and SOS stay visible for 24 h; SOS and acknowledgements are also kept in a permanent Redis log that no public endpoint exposes. If Redis is down or over quota, messages are accepted in memory and written once it is back, because every device re-announces its live items every 60 s. Messages sent without signal wait on the device and are delivered by arrival time, so a late SOS still reaches screens that are already open.',
             '<b>Offline mode.</b> network.json and the last corridor board and hazards are cached on the device. When the network is unavailable, the planner runs A* over the corridor graph, pricing each link by its last known risk, and labels the result as an on-device estimate. The service worker caches the app shell, data and visited map tiles.'])
 
 # 8 Deployment
@@ -296,7 +296,7 @@ story.append(table([
     ['Rebuild network data', 'npm run build:network'],
     ['Redeploy', 'npx vercel deploy --prod (from the project folder)'],
     ['TOMTOM_API_KEY (optional)', 'Live and historic traffic per route plus the traffic map layer. Add as a Vercel environment variable and a GitHub Actions secret.'],
-    ['KV_REST_API_URL / KV_REST_API_TOKEN (optional)', 'Durable Redis storage for the driver mesh (Vercel KV / Upstash).'],
+    ['KV_REST_API_URL / KV_REST_API_TOKEN', 'Redis storage for the driver mesh. Set in production by the Upstash integration; not used in local development.'],
     ['RR_PUBLIC_URL (optional)', 'URL the collector archives driver reports from; defaults to the production URL.'],
 ], [44 * mm, W - 44 * mm]))
 
@@ -308,12 +308,14 @@ story += B(['Guwahati → Imphal returned three real alternative corridors: NH 2
             'Departure advisor: Silchar → Aizawl at night recommended leaving 4 h later (risk 32 → 8), explained as "more of the hill sections are driven in daylight".',
             'Offline router: Guwahati → Aizawl produced the NH 6/NH 306 corridor via Shillong–Silchar and the Haflong alternative, with no live API calls.',
             'Production checks: all endpoints return 200 from bom1; all five live hazard sources report "ok"; a cold route plan takes about 4–7 s; two GitHub Actions collector runs succeeded and the data branch updated.',
+            'Driver mesh storage on the live site: a test report and an SOS delivered 30 minutes late were returned correctly in 40 of 40 parallel reads, and again in 40 of 40 after a redeploy cleared server memory. Redis outage and recovery were tested against a local stand-in.',
             'Layouts checked at 1440 px desktop and a 375 px phone, in day and night themes.'])
 
 # 10 Limitations
 story += [CondPageBreak(60 * mm), P('10 · HONEST LIMITS', 'eyebrow'), P('Limitations and roadmap', 'h1')]
 story += B(['<b>Traffic</b> is a labelled pattern model until a TomTom (or similar) key is configured. Integration code is in place but untested without a key.',
-            '<b>Driver mesh</b> runs as soft state in this deployment. Attaching Vercel KV / Upstash makes it fully durable and consistent across server instances.',
+            '<b>Control-room access</b>: Live operations has no login. Anyone with the link can see an SOS sender\'s name, vehicle number, phone and position, and can acknowledge an SOS. Add a control-room PIN before real drivers use it.',
+            '<b>Redis free plan</b> (500K commands a month) suits demos and pilots. A large live fleet needs a paid plan.',
             '<b>Risk thresholds</b> use a global landslide threshold (Caine 1980) and expert weights. They have not been calibrated against a ground-truth NER landslide and closure inventory. With district or BRO closure records, the weights can be fitted (for example by gradient boosting).',
             '<b>Bridges</b>: OpenStreetMap rarely records load ratings in the NER (2 of 10,978 bridges). Limits come mainly from driver reports and posted signs.',
             '<b>Public services</b> (OSRM demo, Open-Meteo, Photon, RainViewer) are free shared infrastructure with fair-use limits. Production scale would need self-hosted OSRM and Photon, and commercial weather and traffic plans.',

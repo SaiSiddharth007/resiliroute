@@ -25,7 +25,7 @@ api/index.js              One Vercel function → server/routes/* (route, corrid
 server/engine.js          Candidate generation, time-aware link-cost scoring, ranking, departure advisor
 server/corridors.js       Live corridor board (dynamic network update)
 server/sources/*          Weather, NDMA SACHET, EONET, GDACS, USGS, OSRM, terrain tiles, TomTom
-server/meshstore.js       Driver mesh store (Upstash/Vercel KV if configured, otherwise soft state)
+server/meshstore.js       Driver mesh store: Upstash Redis with an in-memory copy and automatic fallback
 shared/                   Isomorphic: geo maths, A* corridor graph, risk model, places
 scripts/build-network.js  Builds the study-zone network (OSM geometry, terrain, bridges, climatology)
 scripts/backfill.js       Backfills the daily corridor risk index from archived rainfall
@@ -74,7 +74,7 @@ Rebuild the network dataset with `npm run build:network`.
 | Variable | Effect |
 | --- | --- |
 | `TOMTOM_API_KEY` | Live and historic traffic per route, plus a live traffic map layer. Without it, a calibrated time-of-day pattern model is used and labelled as such. |
-| `KV_REST_API_URL`, `KV_REST_API_TOKEN` | Durable Redis storage (Vercel KV / Upstash) for the driver mesh. Without it, the mesh runs as self-healing soft state. |
+| `KV_REST_API_URL`, `KV_REST_API_TOKEN` | Redis storage for driver reports, trips and SOS. Set in production by the Upstash store `resiliroute-mesh` (free plan, Mumbai). Without them, or if Redis is unreachable, the app runs from memory, which is not shared between server instances. |
 | `RR_PUBLIC_URL` | Public URL the hourly collector archives driver reports from. |
 
 > ResiliRoute is an advisory tool. Always follow instructions from NDMA, SDMAs, district administration and traffic police. Emergency: **112** · NHAI highway helpline **1033**.
