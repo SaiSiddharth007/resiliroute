@@ -299,7 +299,7 @@ story.append(table([
     ['Redeploy', 'npx vercel deploy --prod (from the project folder)'],
     ['TOMTOM_API_KEY (optional)', 'Live and historic traffic per route plus the traffic map layer. Add as a Vercel environment variable and a GitHub Actions secret.'],
     ['KV_REST_API_URL / KV_REST_API_TOKEN', 'Redis storage for the driver mesh. Set in production by the Upstash integration; not used in local development.'],
-    ['OPS_PIN', 'Control-room PIN, at least 6 characters. Until it is set, Live operations stays locked. Changing it signs everyone out after a redeploy.'],
+    ['OPS_PIN', 'Control-room PIN, at least 4 characters (longer is safer). Until it is set, Live operations stays locked. Changing it signs everyone out after a redeploy.'],
     ['RR_PUBLIC_URL (optional)', 'URL the collector archives driver reports from; defaults to the production URL.'],
 ], [44 * mm, W - 44 * mm]))
 

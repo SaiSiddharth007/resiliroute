@@ -1,6 +1,6 @@
 // Control-room PIN. Guards everything that identifies a driver: trips, SOS and acknowledgements.
 //
-// The PIN lives only in the OPS_PIN environment variable. With no PIN set (or one under 6 characters)
+// The PIN lives only in the OPS_PIN environment variable. With no PIN set (or one under 4 characters)
 // the control room stays locked; it never falls back to open. A correct PIN returns a signed,
 // HttpOnly cookie. The signing key mixes in the PIN, so changing the PIN signs everyone out.
 import crypto from 'node:crypto';
@@ -12,7 +12,7 @@ const WINDOW_S = 15 * 60;
 const LIMIT = { ip: 5, all: 60 }; // attempts per window: one address / everyone together
 
 const pin = () => (process.env.OPS_PIN || '').trim();
-export const pinConfigured = () => pin().length >= 6;
+export const pinConfigured = () => pin().length >= 4;
 
 const sha = (s) => crypto.createHash('sha256').update(s).digest();
 const signingKey = () => crypto.createHmac('sha256', process.env.KV_REST_API_TOKEN || 'resiliroute-local').update(`ops:${pin()}`).digest();

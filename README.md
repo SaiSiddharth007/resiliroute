@@ -76,7 +76,7 @@ Rebuild the network dataset with `npm run build:network`.
 | --- | --- |
 | `TOMTOM_API_KEY` | Live and historic traffic per route, plus a live traffic map layer. Without it, a calibrated time-of-day pattern model is used and labelled as such. |
 | `KV_REST_API_URL`, `KV_REST_API_TOKEN` | Redis storage for driver reports, trips and SOS. Set in production by the Upstash store `resiliroute-mesh` (free plan, Mumbai). Without them, or if Redis is unreachable, the app runs from memory, which is not shared between server instances. |
-| `OPS_PIN` | PIN for Live operations, at least 6 characters. Until it is set, the control room stays locked. Changing it signs everyone out. |
+| `OPS_PIN` | PIN for Live operations, at least 4 characters (longer is safer). Until it is set, the control room stays locked. Changing it signs everyone out. |
 | `RR_PUBLIC_URL` | Public URL the hourly collector archives driver reports from. |
 
 > ResiliRoute is an advisory tool. Always follow instructions from NDMA, SDMAs, district administration and traffic police. Emergency: **112** · NHAI highway helpline **1033**.
