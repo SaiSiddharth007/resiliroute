@@ -424,7 +424,7 @@ function present(c, A, S, ctx, traffic) {
     etaMin: Math.round(eta),
     arrival: departMs + eta * 60e3,
     breakdown: { drive: Math.round(S.baseMin), weather: Math.round(S.weatherMin), traffic: Math.round(S.trafficMin), reports: Math.round(S.reportMin) },
-    traffic: traffic ? { provider: 'tomtom', liveDelayMin: Math.round(traffic.delayMin), typicalDelayMin: Math.round(traffic.historicMin - traffic.freeMin), sections: traffic.sections } : { provider: 'pattern', liveDelayMin: Math.round(S.trafficMin) },
+    traffic: traffic ? { provider: 'tomtom', liveMin: Math.round(traffic.liveMin), typicalMin: Math.round(traffic.historicMin), freeMin: Math.round(traffic.freeMin), liveDelayMin: Math.round(traffic.delayMin), typicalDelayMin: Math.round(traffic.historicMin - traffic.freeMin), sections: traffic.sections } : { provider: 'pattern', liveDelayMin: Math.round(S.trafficMin) },
     score: S.score, risk: riskLabel(S.score), blocked: S.blocked,
     components: Object.fromEntries(Object.entries(S.comps).map(([k, v]) => [k, { ...v, label: COMPONENT_LABELS[k] }])),
     // the measured values behind the risk, so a zero can be explained
