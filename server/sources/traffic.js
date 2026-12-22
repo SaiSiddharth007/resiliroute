@@ -84,18 +84,20 @@ export async function tomtomRouteTraffic(coords, { departAt, vehicle } = {}) {
   });
 }
 
-/** Proxy a TomTom raster traffic tile so the key never reaches the browser. */
-export async function tomtomTile(layer, z, x, y) {
+/**
+ * Live traffic as vector road lines (traffic_level: speed as a share of the free-flowing speed), fetched here
+ * so the key never reaches the browser.
+ */
+export async function tomtomFlowTile(z, x, y) {
   const key = TOMTOM_KEY();
   if (!key) return null;
-  const kind = layer === 'incidents' ? 'incidents' : 'flow';
   const get = (u) => fetchWithTimeout(u, {}, 8000);
   let res = null;
   if (api === 'maps') {
-    res = await get(`${HOST}/traffic/map/4/tile/${kind === 'flow' ? 'flow/relative0' : 'incidents/s3'}/${z}/${x}/${y}.png?key=${key}&tileSize=256`);
+    res = await get(`${HOST}/traffic/map/4/tile/flow/relative/${z}/${x}/${y}.pbf?key=${key}`);
     if (refused(res.status)) res = null;
   }
-  res ||= await get(`${HOST}/maps/orbis/traffic/tile/${kind}/${z}/${x}/${y}.png?apiVersion=1&key=${key}&style=light`);
-  if (!res.ok) return null;
+  res ||= await get(`${HOST}/maps/orbis/traffic/tile/flow/${z}/${x}/${y}.pbf?apiVersion=1&key=${key}`);
+  if (!res.ok) throw new Error(`TomTom tile ${res.status}`);
   return Buffer.from(await res.arrayBuffer());
 }

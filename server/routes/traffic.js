@@ -1,20 +1,22 @@
-// GET /api/traffic?z=&x=&y=&layer=flow|incidents — live traffic raster tiles (TomTom, key stays server-side)
-// GET /api/traffic — which traffic provider is active.
-import { tomtomTile, trafficProvider } from '../sources/traffic.js';
+// GET /api/traffic?z=&x=&y= — live traffic road lines as vector tiles (TomTom; the key stays server-side)
+// GET /api/traffic          — which traffic provider is active
+import { tomtomFlowTile, trafficProvider } from '../sources/traffic.js';
 import { send, queryOf } from '../http.js';
-
-const EMPTY_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
 
 export default async function handler(req, res) {
   const q = queryOf(req);
-  if (q.z == null) return send(res, 200, { provider: trafficProvider() }, { maxAge: 300, sMaxAge: 300 });
-  const z = Number(q.z), x = Number(q.x), y = Number(q.y);
-  if (![z, x, y].every(Number.isInteger) || z < 0 || z > 18) return send(res, 400, { error: 'bad tile' });
-  let png = null;
-  try { png = await tomtomTile(q.layer === 'incidents' ? 'incidents' : 'flow', z, x, y); } catch {}
-  res.statusCode = 200;
-  res.setHeader('Content-Type', 'image/png');
+  if (q.z == null) return send(res, 200, { provider: trafficProvider() }, { maxAge: 60, sMaxAge: 60 });
+  const z = Number(q.z), x = Number(q.x), y = Number(q.y), n = 2 ** z;
+  if (![z, x, y].every(Number.isInteger) || z < 0 || z > 16 || x < 0 || y < 0 || x >= n || y >= n) return send(res, 400, { error: 'bad tile' });
+  // only the region the app covers, so nobody else can spend the traffic quota through this address
+  const lon = (v) => (v / n) * 360 - 180, lat = (v) => (Math.atan(Math.sinh(Math.PI * (1 - (2 * v) / n))) * 180) / Math.PI;
+  const outside = lon(x + 1) < 86 || lon(x) > 99 || lat(y) < 20 || lat(y + 1) > 31;
+  let tile = null;
+  if (!outside) { try { tile = await tomtomFlowTile(z, x, y); } catch (e) { console.error(e.message); } }
   res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Cache-Control', png ? 'public, max-age=60, s-maxage=120' : 'public, max-age=3600, s-maxage=3600');
-  res.end(png || EMPTY_PNG);
+  if (!tile?.length) { res.statusCode = 204; res.setHeader('Cache-Control', outside ? 'public, max-age=86400' : 'public, max-age=60, s-maxage=60'); return res.end(); }
+  res.statusCode = 200;
+  res.setHeader('Content-Type', 'application/x-protobuf');
+  res.setHeader('Cache-Control', 'public, max-age=90, s-maxage=120, stale-while-revalidate=60');
+  res.end(tile);
 }

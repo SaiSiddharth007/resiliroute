@@ -1,5 +1,5 @@
 // ResiliRoute service worker — offline-first shell, cached corridor network and map tiles.
-const VERSION = 'rr-v2';
+const VERSION = 'rr-v3';
 const SHELL = ['/', '/plan', '/ops', '/insights', '/data/network.json', '/favicon.svg', '/manifest.webmanifest'];
 const TILE_HOSTS = ['tiles.openfreemap.org', 's3.amazonaws.com', 'fonts.gstatic.com', 'fonts.googleapis.com'];
 const MAX_TILES = 3000;
@@ -47,8 +47,8 @@ self.addEventListener('fetch', (e) => {
     return;
   }
   // Live API: network first, cached copy when offline
-  // Never cache the driver mesh or control-room endpoints: they hold personal data and change every poll.
-  if (url.origin === location.origin && url.pathname.startsWith('/api/') && !/^\/api\/(route|mesh|ops)/.test(url.pathname)) {
+  // Never cache the driver mesh, control-room or traffic endpoints: personal data, or useless once old.
+  if (url.origin === location.origin && url.pathname.startsWith('/api/') && !/^\/api\/(route|mesh|ops|traffic)/.test(url.pathname)) {
     e.respondWith(fetch(req).then((res) => { if (res.ok) { const copy = res.clone(); caches.open(VERSION + '-api').then((c) => c.put(req, copy)); } return res; }).catch(() => caches.match(req)));
     return;
   }
