@@ -142,13 +142,6 @@ export async function installRadar(map) {
   }
 }
 
-/** Live traffic tiles through our API proxy (active only with a TomTom key). */
-export function installTraffic(map) {
-  if (map.getSource('traffic')) return;
-  map.addSource('traffic', { type: 'raster', tiles: [`${location.origin}/api/traffic?z={z}&x={x}&y={y}&layer=flow`], tileSize: 256, minzoom: 6, maxzoom: 18, attribution: 'Traffic © TomTom' });
-  addLayer(map, { id: 'traffic', type: 'raster', source: 'traffic', paint: { 'raster-opacity': 0.85 }, layout: { visibility: 'none' } }, 'corridors-casing');
-}
-
 export function lineBounds(coords) {
   const b = new LngLatBounds(coords[0], coords[0]);
   for (const c of coords) b.extend(c);

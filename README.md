@@ -8,6 +8,7 @@
 
 - **Plan resilient routes.** Alternative corridors come from A* on a 38-link North-East highway graph, turned into real road geometry by OSRM. Every kilometre is then priced for the hour the vehicle will actually reach it: forecast rain, visibility, wind, night driving on hill roads, official alerts, earthquakes, driver reports, gradient and bridges.
 - **Balanced, Fastest and Safest.** All alternatives are drawn on the map with time labels; one tap switches between them. Routes that leave India or double back on themselves are rejected.
+- **Live traffic colours.** Roads are green, orange, red or dark red by how fast they are moving now (TomTom), and the chosen route is blue with its slow stretches coloured. A switch changes the map to road risk.
 - **Plain-language risk.** Every check shows the measured value behind it, including the ones that are clear.
 - **Departure advisor.** The recommended route is re-simulated for departures over the next 48 hours, and the app says when leaving later is safer, and why.
 - **Live corridor board.** All 38 corridors are scored continuously and shown as Open / Caution / High / Severe / Disrupted.
@@ -80,7 +81,7 @@ Rebuild the network dataset with `npm run build:network`.
 
 | Variable | Effect |
 | --- | --- |
-| `TOMTOM_API_KEY` | Live, usual and empty-road travel times per route, plus a live traffic map layer. Without it, a time-of-day estimate is used and labelled. |
+| `TOMTOM_API_KEY` | Live, usual and empty-road travel times per route, plus live traffic colours on the map. Without it, a time-of-day estimate is used and labelled. |
 | `KV_REST_API_URL`, `KV_REST_API_TOKEN` | Redis storage for driver reports, trips and SOS. Set in production by the Upstash store `resiliroute-mesh` (free plan, Mumbai). Without them, or if Redis is unreachable, the app runs from memory, which is not shared between server instances. |
 | `OPS_PIN` | PIN for Live operations, at least 4 characters (longer is safer). Until it is set, the control room stays locked. Changing it signs everyone out. |
 | `RR_PUBLIC_URL` | Public URL the hourly collector archives driver reports from. |

@@ -15,8 +15,16 @@ export function trafficProvider() {
   return TOMTOM_KEY() ? 'tomtom' : 'pattern';
 }
 
+/** The free plan allows only a few requests a second, so a busy moment gets a second try. */
+async function patient(get) {
+  const res = await get();
+  if (res.status !== 429) return res;
+  await new Promise((r) => setTimeout(r, 700 + Math.random() * 800));
+  return get();
+}
+
 async function route(url, supportingPoints) {
-  const res = await fetchWithTimeout(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ supportingPoints }) }, 12000);
+  const res = await patient(() => fetchWithTimeout(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ supportingPoints }) }, 12000));
   if (!res.ok) throw Object.assign(new Error(`TomTom ${api} ${res.status}`), { status: res.status });
   return (await res.json()).routes?.[0] || null;
 }
@@ -91,7 +99,7 @@ export async function tomtomRouteTraffic(coords, { departAt, vehicle } = {}) {
 export async function tomtomFlowTile(z, x, y) {
   const key = TOMTOM_KEY();
   if (!key) return null;
-  const get = (u) => fetchWithTimeout(u, {}, 8000);
+  const get = (u) => patient(() => fetchWithTimeout(u, {}, 8000));
   let res = null;
   if (api === 'maps') {
     res = await get(`${HOST}/traffic/map/4/tile/flow/relative/${z}/${x}/${y}.pbf?key=${key}`);

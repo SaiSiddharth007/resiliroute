@@ -9,10 +9,11 @@ import { offlinePlan } from '../lib/offline.js';
 import { openReport } from '../lib/report.js';
 import { reverse } from '../lib/geocode.js';
 import {
-  createMap, addRecentre, installCorridors, corridorFeatures, setData, fc, addLayer, installAlerts, alertFeatures, installRadar, installTraffic,
+  createMap, addRecentre, installCorridors, corridorFeatures, setData, fc, addLayer, installAlerts, alertFeatures, installRadar,
   setVisible, lineBounds, Marker, Popup, RISK_COLOR,
 } from '../map/map.js';
 import { HazardLayer } from '../map/markers.js';
+import { installTrafficRoads, showTrafficRoads, RouteTraffic, FLOW_COLOR, mapModeSwitch } from '../map/traffic.js';
 import { NER_BOUNDS } from '../lib/config.js';
 import { VEHICLES, CARGO, REPORT_TYPES } from '../../shared/risk.js';
 import { QUICK_TRIPS, NODE_BY_ID } from '../../shared/places.js';
@@ -42,7 +43,7 @@ export async function mount(root, params) {
     result: null,
     sel: 0,
     tab: 'overview',
-    layers: { corridors: true, alerts: true, reports: true, radar: false, traffic: false, bridges: true },
+    layers: { alerts: true, reports: true, radar: false, bridges: true },
   };
   if (!VEHICLES[S.vehicle]) S.vehicle = 'truck';
 
@@ -84,12 +85,29 @@ export async function mount(root, params) {
     installCorridors(map);
     map.setPaintProperty('corridors', 'line-opacity', 0.55);
     if (net) setData(map, 'corridors', corridorFeatures(net, status));
-    installTraffic(map);
+    installTrafficRoads(map, 'corridors-casing');
     installRoutesLayers();
     refreshHazards();
-    api.traffic().then((t) => { S.trafficProvider = t.provider; }).catch(() => {});
+    routeTraffic = new RouteTraffic(map, 'sel');
+    mode = mapModeSwitch(map, $('.map-stage', root), { value: store.settings.mapMode || 'traffic', onChange: (m) => { if (mode) store.saveSettings({ mapMode: m }); colourBy(m); } });
   })();
   const hzTimer = setInterval(() => refreshHazards(), 90e3);
+
+  // the map answers one question at a time: how is traffic moving, or how risky is the road
+  let mode = null, routeTraffic = null, colour = 'risk';
+  function colourBy(m) {
+    colour = m;
+    showTrafficRoads(map, m === 'traffic');
+    setVisible(map, ['corridors', 'corridors-casing'], m === 'risk');
+    if (map.getLayer('sel')) map.setPaintProperty('sel', 'line-color', m === 'traffic' ? FLOW_COLOR : RISK_COLOR);
+    if (S.result) paintSelected();
+  }
+  function paintSelected() {
+    const r = S.result.routes[S.sel];
+    if (colour !== 'traffic' || !routeTraffic) { routeTraffic?.stop(); setData(map, 'sel', riskSegments(r)); return; }
+    routeTraffic.setRoute(r.coords, r._cum || (r._cum = cumulativeKm(r.coords)), r.traffic?.sections);
+    routeTraffic.start();
+  }
 
   function installRoutesLayers() {
     setData(map, 'alts', fc());
@@ -214,7 +232,8 @@ export async function mount(root, params) {
 
   // back to the whole trip: the planned routes, else start and destination, else the region
   function goHome() {
-    const w = window.innerWidth < 860 ? 30 : 70;
+    // leave room for the traffic switch at the top left and the buttons on the right
+    const w = window.innerWidth < 860 ? { top: 122, bottom: 26, left: 26, right: 62 } : { top: 118, bottom: 60, left: 70, right: 80 };
     if (S.result) map.fitBounds(lineBounds(S.result.routes.flatMap((r) => r.coords)), { padding: w, bearing: 0, pitch: 0, duration: 700 });
     else if (S.from && S.to) map.fitBounds(lineBounds([[S.from.lon, S.from.lat], [S.to.lon, S.to.lat]]), { padding: 80, maxZoom: 9, bearing: 0, pitch: 0, duration: 600 });
     else map.fitBounds(NER_BOUNDS, { padding: 40, bearing: 0, pitch: 0, duration: 700 });
@@ -487,7 +506,7 @@ export async function mount(root, params) {
       <a class="btn btn-lg btn-icon" id="a-gmaps" title="Open in Google Maps" target="_blank" rel="noopener">${icon('ext')}</a>`;
     $('#a-drive', actions).addEventListener('click', async () => {
       const { startNavigation } = await import('./navigate.js');
-      startNavigation({ route: r, request: S.result.request, onReplan: async (pos) => {
+      startNavigation({ route: r, request: S.result.request, colour, onReplan: async (pos) => {
         const body = { ...S.result.request, from: { lat: pos.lat, lon: pos.lon, label: 'Current position' }, to: S.result.request.to, departAt: undefined };
         try { const res = navigator.onLine ? await api.route(body) : await offlinePlan(body); const nr = res.routes[0]; nr.coords ||= decodePolyline(nr.geometry); return nr; }
         catch { const res = await offlinePlan(body); return res.routes[0]; }
@@ -537,7 +556,7 @@ export async function mount(root, params) {
     const R = S.result;
     const sel = R.routes[S.sel];
     setData(map, 'alts', fc(R.routes.filter((_, i) => i !== S.sel).map((r) => ({ type: 'Feature', properties: { id: r.id }, geometry: { type: 'LineString', coordinates: r.coords } }))));
-    setData(map, 'sel', riskSegments(sel));
+    paintSelected();
     drawLabels(R);
     setData(map, 'bridges', fc((sel.bridges.list || []).map((b) => ({ type: 'Feature', properties: { limit: !!(b[4] && b[4] < R.request.weightT), name: b[5] || 'Bridge' }, geometry: { type: 'Point', coordinates: [b[1], b[2]] } }))));
     setVisible(map, 'bridges', S.layers.bridges);
@@ -566,6 +585,7 @@ export async function mount(root, params) {
   }
 
   function clearRoutes() {
+    routeTraffic?.stop();
     labels.forEach((m) => m.remove());
     labels = [];
     if (!map.getSource('alts')) return;
@@ -583,10 +603,10 @@ export async function mount(root, params) {
     const pop = document.createElement('div');
     pop.className = 'layers-pop';
     const L = [
-      ['corridors', 'Corridor risk (live)'], ['alerts', 'Official alert areas'], ['reports', 'Driver reports & events'],
-      ['radar', 'Rain radar (RainViewer)'], ['traffic', `Live traffic${S.trafficProvider === 'tomtom' ? '' : ' (needs TomTom key)'}`], ['bridges', 'Bridges on route'],
+      ['alerts', 'Official alert areas'], ['reports', 'Driver reports & events'],
+      ['radar', 'Rain radar (RainViewer)'], ['bridges', 'Bridges on route'],
     ];
-    pop.innerHTML = `<div class="ttl">Layers</div>${L.map(([k, l]) => `<label><input type="checkbox" data-l="${k}" ${S.layers[k] ? 'checked' : ''} ${k === 'traffic' && S.trafficProvider !== 'tomtom' ? 'disabled' : ''}> ${l}</label>`).join('')}`;
+    pop.innerHTML = `<div class="ttl">Layers</div>${L.map(([k, l]) => `<label><input type="checkbox" data-l="${k}" ${S.layers[k] ? 'checked' : ''}> ${l}</label>`).join('')}`;
     $('.map-stage', root).appendChild(pop);
     pop.addEventListener('change', async (ev) => {
       const k = ev.target.dataset.l;
@@ -597,11 +617,9 @@ export async function mount(root, params) {
   let radarTime = null;
   async function applyLayer(k) {
     const on = S.layers[k];
-    if (k === 'corridors') setVisible(map, ['corridors', 'corridors-casing'], on);
     if (k === 'alerts') setVisible(map, ['alerts-fill', 'alerts-line'], on);
     if (k === 'reports') hzLayer.show(on);
     if (k === 'bridges') setVisible(map, 'bridges', on);
-    if (k === 'traffic') setVisible(map, 'traffic', on);
     if (k === 'radar') {
       if (on && !map.getSource('radar')) radarTime = await installRadar(map);
       setVisible(map, 'radar', on);

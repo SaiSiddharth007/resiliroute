@@ -2,6 +2,7 @@
 // a physics-based dead-man switch and SOS. Includes a demo simulator for testing without moving.
 import { icon, maneuverIcon } from '../lib/icons.js';
 import { createMap, addRecentre, setData, fc, addLayer, RISK_COLOR, Marker, lineBounds } from '../map/map.js';
+import { installTrafficRoads, showTrafficRoads, RouteTraffic, FLOW_COLOR } from '../map/traffic.js';
 import { cumulativeKm, nearestOnLine, pointAtKm, bearingDeg, simplify, encodePolyline, haversineKm } from '../../shared/geo.js';
 import { fmtDur, fmtKm, fmtTime, esc } from '../lib/format.js';
 import { store } from '../lib/store.js';
@@ -20,7 +21,7 @@ function say(ids, { force = false } = {}) {
 }
 const SAFETY = ['check-in', 'check-ok', 'sos-sent', 'sos-queued', 'sos-seen', 'reroute', 'arrived', 'back', 'report-sent', 'report-saved', 'km-0', 'km-1', 'km-2', 'km-3', 'km-4', 'km-5', ...Object.keys(LINES).filter((k) => k.startsWith('hz-'))];
 
-export function startNavigation({ route, request, onReplan }) {
+export function startNavigation({ route, request, onReplan, colour = 'risk' }) {
   wakeVoice();
   const prevTheme = document.documentElement.dataset.theme;
   const root = h(`<div class="navmode">
@@ -86,9 +87,10 @@ export function startNavigation({ route, request, onReplan }) {
   };
 
   // ——— map ———
-  let puck, mapReady = false, recentre = null;
+  let puck, mapReady = false, recentre = null, traffic = null;
   map.ready.then(() => {
     mapReady = true;
+    if (colour === 'traffic') { installTrafficRoads(map); showTrafficRoads(map, true); traffic = new RouteTraffic(map, 'nav-route'); }
     drawRoute();
     const el = document.createElement('div');
     el.className = 'nav-puck';
@@ -107,10 +109,11 @@ export function startNavigation({ route, request, onReplan }) {
       if (!cur || cur.properties.risk !== risk) { cur = { type: 'Feature', properties: { risk }, geometry: { type: 'LineString', coordinates: [coords[i - 1]] } }; feats.push(cur); }
       cur.geometry.coordinates.push(coords[i]);
     }
-    setData(map, 'nav-route', fc(feats));
+    if (!traffic) setData(map, 'nav-route', fc(feats));
+    else { traffic.setRoute(coords, cum, route.traffic?.sections); traffic.start(); }
     setData(map, 'nav-done', fc());
     addLayer(map, { id: 'nav-casing', type: 'line', source: 'nav-route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#fff', 'line-width': 13 } });
-    addLayer(map, { id: 'nav-route', type: 'line', source: 'nav-route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': RISK_COLOR, 'line-width': 8 } });
+    addLayer(map, { id: 'nav-route', type: 'line', source: 'nav-route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': traffic ? FLOW_COLOR : RISK_COLOR, 'line-width': 8 } });
     addLayer(map, { id: 'nav-done', type: 'line', source: 'nav-done', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#9aa69f', 'line-width': 8 } });
     setData(map, 'nav-hz', fc(route.hazards.map((x) => ({ type: 'Feature', properties: { kind: x.kind }, geometry: { type: 'Point', coordinates: [x.lon, x.lat] } }))));
     addLayer(map, { id: 'nav-hz', type: 'circle', source: 'nav-hz', paint: { 'circle-radius': 9, 'circle-color': ['match', ['get', 'kind'], 'crowd', '#9b1c1c', '#cf8d22'], 'circle-stroke-color': '#fff', 'circle-stroke-width': 3 } });
@@ -363,7 +366,7 @@ export function startNavigation({ route, request, onReplan }) {
     say('reroute');
     try {
       const nr = await onReplan(S.pos);
-      Object.assign(route, nr);
+      Object.assign(route, { traffic: null }, nr);
       route.coords = nr.coords;
       replaceRoute(nr);
       toast('New route ready.', { type: 'ok' });

@@ -8,6 +8,7 @@ import { esc, ago, fmtTime, fmtDur, riskHex, fmtKm } from '../lib/format.js';
 import { toast, $, $$, modal } from '../lib/ui.js';
 import { createMap, addRecentre, installCorridors, corridorFeatures, setData, fc, addLayer, installAlerts, alertFeatures, installQuakes, Marker, Popup, setVisible, installRadar } from '../map/map.js';
 import { HazardLayer } from '../map/markers.js';
+import { installTrafficRoads, showTrafficRoads, mapModeSwitch } from '../map/traffic.js';
 import { NER_BOUNDS } from '../lib/config.js';
 import { REPORT_TYPES, VEHICLES } from '../../shared/risk.js';
 import { decodePolyline } from '../../shared/geo.js';
@@ -112,6 +113,8 @@ function mountRoom(root, onDenied) {
     installAlerts(map);
     installCorridors(map);
     installQuakes(map);
+    installTrafficRoads(map, 'corridors-casing');
+    mapModeSwitch(map, $('.map-stage', root), { value: 'risk', onChange: (m) => { showTrafficRoads(map, m === 'traffic'); if (m === 'traffic' && map.getZoom() < 6) map.easeTo({ zoom: 6.4 }); /* no traffic data is published further out */ setVisible(map, ['corridors', 'corridors-casing'], m === 'risk'); } });
     setData(map, 'search', fc());
     addLayer(map, { id: 'search-fill', type: 'line', source: 'search', layout: { 'line-cap': 'round' }, paint: { 'line-color': '#9b1c1c', 'line-width': ['interpolate', ['linear'], ['zoom'], 7, 10, 12, 60], 'line-opacity': 0.18 } });
     addLayer(map, { id: 'search-line', type: 'line', source: 'search', paint: { 'line-color': '#9b1c1c', 'line-width': 2, 'line-dasharray': [2, 2] } });
