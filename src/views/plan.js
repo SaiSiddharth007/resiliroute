@@ -19,7 +19,7 @@ import { VEHICLES, CARGO, REPORT_TYPES } from '../../shared/risk.js';
 import { QUICK_TRIPS, NODE_BY_ID } from '../../shared/places.js';
 import { decodePolyline, cumulativeKm, pointAtKm } from '../../shared/geo.js';
 
-const TAG_LABEL = { recommended: ['Balanced · Recommended', 'badge-forest'], fastest: ['Fastest', 'badge-neutral'], safest: ['Safest', 'badge-low'], blocked: ['Blocked', 'badge-severe'], 'bridge-limit': ['Bridge limit', 'badge-high'] };
+const TAG_LABEL = { recommended: ['Balanced · Recommended', 'badge-forest'], fastest: ['Fastest', 'badge-neutral'], safest: ['Safest', 'badge-low'], blocked: ['Blocked', 'badge-severe'], closed: ['Road closed', 'badge-severe'], 'bridge-limit': ['Bridge limit', 'badge-high'] };
 const ROUTE_TINT = ['#e05d3c', '#2f6f9f', '#7a4fa0', '#a0783a'];
 
 function parsePlace(s) {
@@ -325,10 +325,11 @@ export async function mount(root, params) {
       </div>
       <div class="panel-section">
         ${pickerBlock(R)}
+        ${closedNote(R, sel)}
         ${routeCard(sel, S.sel)}
         ${R.routes.length > 1 ? `<div class="label" style="margin:16px 0 6px">Other ways, also on the map</div>${R.routes.map((r, i) => (i === S.sel ? '' : otherRow(r, i, sel))).join('')}` : '<p class="muted" style="font-size:13px;margin-top:12px">This is the only sensible road between these places. Other roads were longer than 1.6 times this one or crossed a border.</p>'}
       </div>
-      ${R.advisor ? advisorBlock(R) : ''}
+      ${R.advisor && !R.routes[byTag('recommended')].closedKm ? advisorBlock(R) : ''}
       <div class="tabs" id="tabs">${['overview', 'hazards', 'weather', 'directions', 'bridges'].map((t) => `<button data-tab="${t}" class="${S.tab === t ? 'on' : ''}">${{ overview: 'Overview', hazards: `Hazards${sel.hazards.length ? ` (${sel.hazards.length})` : ''}`, weather: 'Weather', directions: 'Directions', bridges: `Bridges (${sel.bridges.count})` }[t]}</button>`).join('')}</div>
       <div id="tabbody"></div>`;
     // change vehicle, weight or cargo in place; the trip is re-planned straight away
@@ -366,8 +367,14 @@ export async function mount(root, params) {
   const names = (r) => PICKS.filter(([t]) => r.tags.includes(t)).map(([, n]) => n);
   function pickerBlock(R) {
     const rec = R.routes[byTag('recommended')], both = names(rec).slice(1).map((x) => x.toLowerCase());
-    return `<div class="picks" role="group" aria-label="Choose a route">${PICKS.map(([t, n]) => { const r = R.routes[byTag(t)]; return `<button type="button" data-pick="${t}" class="${S.pick === t ? 'on' : ''}" aria-pressed="${S.pick === t}"><b>${n}</b>${t === 'recommended' ? '<em>Recommended</em>' : ''}<span class="num">${fmtDur(r.etaMin)}</span><span>Risk ${r.score}</span></button>`; }).join('')}</div>
-      ${both.length ? `<p class="pick-note">${both.length === 2 ? 'One road wins all three right now: it is both the fastest and the safest.' : `The balanced road is also the ${both[0]} one right now.`}</p>` : ''}`;
+    return `<div class="picks" role="group" aria-label="Choose a route">${PICKS.map(([t, n]) => { const r = R.routes[byTag(t)]; return `<button type="button" data-pick="${t}" class="${S.pick === t ? 'on' : ''}" aria-pressed="${S.pick === t}"><b>${n}</b>${t === 'recommended' && !r.closedKm ? '<em>Recommended</em>' : ''}<span class="num">${fmtDur(r.etaMin)}</span><span>Risk ${r.score}</span></button>`; }).join('')}</div>
+      ${both.length && !rec.closedKm ? `<p class="pick-note">${both.length === 2 ? 'One road wins all three right now: it is both the fastest and the safest.' : `The balanced road is also the ${both[0]} one right now.`}</p>` : ''}`;
+  }
+  /** A closed stretch comes before everything else on the panel. */
+  function closedNote(R, r) {
+    if (!r.closedKm) return '';
+    const where = r.closures.map(([a, b]) => (a === b ? `${a}` : `${a}–${b}`)), list = where.length > 1 ? `${where.slice(0, -1).join(', ')} and ${where.at(-1)}` : where[0];
+    return `<div class="adv danger" role="alert" style="margin:12px 0">${icon('blocked')}<div><b>Road reported closed at km ${list}</b> (${r.closedKm} km in all, from TomTom). ${R.routes.every((x) => x.closedKm || x.blocked) ? 'Every road we found has a closed stretch, so ask locally before you set off.' : 'Another road below is open.'}</div></div>`;
   }
   const compare = (r, base) => {
     const dt = Math.round(r.etaMin - base.etaMin), dr = r.score - base.score;
@@ -375,14 +382,14 @@ export async function mount(root, params) {
   };
   function otherRow(r, i, base) {
     const n = names(r);
-    return `<button type="button" class="other" data-i="${i}"><span><b>${n.length ? n.join(' · ') + ': ' : ''}${esc(r.name)}</b><small>${r.blocked ? 'Road reported blocked. ' : ''}${r.bridges.violations.length ? 'Bridge limit below your weight. ' : ''}${compare(r, base)}</small></span><span class="num">${fmtDur(r.etaMin)}</span></button>`;
+    return `<button type="button" class="other" data-i="${i}"><span><b>${n.length ? n.join(' · ') + ': ' : ''}${esc(r.name)}</b><small>${r.blocked ? 'Road reported blocked. ' : ''}${r.closedKm ? 'Part of this road is reported closed. ' : ''}${r.bridges.violations.length ? 'Bridge limit below your weight. ' : ''}${compare(r, base)}</small></span><span class="num">${fmtDur(r.etaMin)}</span></button>`;
   }
 
   function routeCard(r, i) {
     const eta = r.etaMin;
     return `<div class="route-card ${i === S.sel ? 'sel' : ''}" data-i="${i}">
       <span class="swatch" style="background:${i === S.sel ? 'var(--coral)' : 'var(--line-2)'}"></span>
-      <div class="tags">${r.tags.map((t) => TAG_LABEL[t] ? `<span class="badge ${TAG_LABEL[t][1]}">${TAG_LABEL[t][0]}</span>` : '').join('')}</div>
+      <div class="tags">${r.tags.map((t) => TAG_LABEL[t] ? `<span class="badge ${TAG_LABEL[t][1]}">${t === 'recommended' && r.closedKm ? 'Balanced' : TAG_LABEL[t][0]}</span>` : '').join('')}</div>
       <div class="nm">${esc(r.name)}</div>
       <div class="kpis">
         <div class="kpi"><div class="v">${Math.floor(eta / 60)}<small>h</small> ${String(Math.round(eta % 60)).padStart(2, '0')}<small>m</small></div><div class="l">ETA · arrive ${fmtTime(r.arrival)}</div></div>
@@ -392,7 +399,7 @@ export async function mount(root, params) {
       <div class="foot">
         <span>${icon('fuel', 'icon-sm')} ${inr(r.fuel.cost)} <span class="muted">· ${r.fuel.litres} L</span></span>
         <span>${icon('mountain', 'icon-sm')} ${r.terrain.ascent.toLocaleString('en-IN')} m climb</span>
-        <span class="badge badge-${r.risk.id}">${r.risk.label}</span>
+        ${r.closedKm ? '' : `<span class="badge badge-${r.risk.id}">${r.risk.label}</span>`}
       </div>
     </div>`;
   }
@@ -442,7 +449,7 @@ export async function mount(root, params) {
     const el = $('#tabbody', scroll);
     if (S.tab === 'overview') {
       el.innerHTML = `
-        <div class="panel-section">${r.advisories.length ? r.advisories.map((a) => `<div class="adv ${a.level}">${icon({ warn: 'alert', danger: 'blocked', ok: 'ok', info: 'info' }[a.level] || 'info')}<div>${esc(a.text)}</div></div>`).join('') : `<div class="adv ok">${icon('ok')}<div>No significant hazards expected on this route for your departure time.</div></div>`}</div>
+        <div class="panel-section">${r.advisories.length ? r.advisories.map((a) => `<div class="adv ${a.level}">${icon({ warn: 'alert', danger: 'blocked', ok: 'ok', info: 'info' }[a.level] || 'info')}<div>${esc(a.text)}</div></div>`).join('') : r.closedKm ? `<div class="adv info">${icon('info')}<div>Apart from the closed stretch, no significant hazards are expected for your departure time.</div></div>` : `<div class="adv ok">${icon('ok')}<div>No significant hazards expected on this route for your departure time.</div></div>`}</div>
         <div class="panel-section">
           <div class="label" style="margin-bottom:8px">Time breakdown</div>
           <div style="display:grid;gap:6px;font-size:13.5px">
@@ -575,8 +582,8 @@ export async function mount(root, params) {
       if (R.routes.length > 1) for (const p of pts[i]) { const m = Math.min(...pts.flatMap((o, j) => (j === i ? [] : o.map((q) => d2(p, q))))); if (m > best) { best = m; at = p; } }
       const el = document.createElement('button'), n = names(r);
       el.type = 'button';
-      el.className = `rt-label${i === S.sel ? ' on' : ''}${r.blocked ? ' blocked' : ''}`;
-      el.innerHTML = `${r.blocked ? '<b>Blocked</b>' : n.length ? `<b>${n.length === 3 ? 'Balanced · Fastest · Safest' : n.join(' · ')}</b>` : ''}<span class="num">${fmtDur(r.etaMin)}</span>`;
+      el.className = `rt-label${i === S.sel ? ' on' : ''}${r.blocked || r.closedKm ? ' blocked' : ''}`;
+      el.innerHTML = `${r.blocked ? '<b>Blocked</b>' : r.closedKm ? '<b>Road closed</b>' : n.length ? `<b>${n.length === 3 ? 'Balanced · Fastest · Safest' : n.join(' · ')}</b>` : ''}<span class="num">${fmtDur(r.etaMin)}</span>`;
       el.addEventListener('click', (e) => { e.stopPropagation(); selectRoute(i); });
       const m = new Marker({ element: el, anchor: 'bottom', offset: [0, -8] }).setLngLat(at).addTo(map);
       if (i === S.sel) el.style.zIndex = 3;

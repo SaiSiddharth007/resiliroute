@@ -6,11 +6,13 @@ import { bearingDeg, pointAtKm, pointSegmentKm } from '../../shared/geo.js';
 
 const SOURCE = 'traffic', LAYER = 'Traffic flow';
 const FAST = 0.75, SLOW = 0.35, JAM = 0.15; // share of free-flow speed
-const COLOR = { fast: '#2fa65a', slow: '#f39a1f', jam: '#dc3b2f', heavy: '#8d1616', closed: '#4a1010', route: '#2f74e8' };
+const COLOR = { fast: '#2fa65a', slow: '#f39a1f', jam: '#dc3b2f', heavy: '#8d1616', closed: '#1b1b1b', route: '#2f74e8' };
+const night = () => document.documentElement.dataset.theme === 'night';
+const closedRoad = () => (night() ? '#f3f3f3' : COLOR.closed); // must stand out from the map in both themes
 export const isLive = () => api.traffic().then((t) => t.provider === 'tomtom' && !t._offline).catch(() => false);
 
 const level = ['to-number', ['get', 'traffic_level'], 1];
-const roadColor = ['case', ['to-boolean', ['get', 'road_closure']], COLOR.closed, ['step', level, COLOR.heavy, JAM, COLOR.jam, SLOW, COLOR.slow, FAST, COLOR.fast]];
+const roadColor = () => ['case', ['to-boolean', ['get', 'road_closure']], closedRoad(), ['step', level, COLOR.heavy, JAM, COLOR.jam, SLOW, COLOR.slow, FAST, COLOR.fast]];
 // the two directions of a road are drawn side by side once there is room
 const side = (px) => ['case', ['==', ['get', 'traffic_road_coverage'], 'one_side'], ['case', ['to-boolean', ['get', 'left_hand_traffic']], -px, px], 0];
 
@@ -20,8 +22,8 @@ export function installTrafficRoads(map, before) {
   const layout = { 'line-cap': 'round', 'line-join': 'round', 'line-sort-key': ['-', 1, level], visibility: 'none' };
   const offset = ['interpolate', ['linear'], ['zoom'], 10, 0, 12, side(1.7), 16, side(5)];
   const width = (add) => ['interpolate', ['linear'], ['zoom'], 6, 2 + add, 10, 3.2 + add, 13, 4 + add, 16, 7 + add];
-  addLayer(map, { id: 'traffic-casing', type: 'line', source: SOURCE, 'source-layer': LAYER, layout, paint: { 'line-color': document.documentElement.dataset.theme === 'night' ? '#0c1310' : '#ffffff', 'line-width': width(1.6), 'line-offset': offset, 'line-opacity': 0.8 } }, before);
-  addLayer(map, { id: 'traffic-roads', type: 'line', source: SOURCE, 'source-layer': LAYER, layout, paint: { 'line-color': roadColor, 'line-width': width(0), 'line-offset': offset } }, before);
+  addLayer(map, { id: 'traffic-casing', type: 'line', source: SOURCE, 'source-layer': LAYER, layout, paint: { 'line-color': night() ? '#0c1310' : '#ffffff', 'line-width': width(1.6), 'line-offset': offset, 'line-opacity': 0.8 } }, before);
+  addLayer(map, { id: 'traffic-roads', type: 'line', source: SOURCE, 'source-layer': LAYER, layout, paint: { 'line-color': roadColor(), 'line-width': width(0), 'line-offset': offset } }, before);
 }
 export const showTrafficRoads = (map, on) => setVisible(map, ['traffic-casing', 'traffic-roads'], on);
 
@@ -115,7 +117,7 @@ export function mapModeSwitch(map, host, { value, onChange }) {
   const el = document.createElement('div');
   el.className = 'map-mode';
   const KEY = {
-    traffic: [[COLOR.fast, 'Fast'], [COLOR.slow, 'Slow'], [COLOR.jam, 'Jam'], [COLOR.heavy, 'Heavy jam']],
+    traffic: [[COLOR.fast, 'Fast'], [COLOR.slow, 'Slow'], [COLOR.jam, 'Jam'], [COLOR.heavy, 'Heavy'], [closedRoad(), 'Closed']],
     risk: [['#3d8b57', 'Low'], ['#cf8d22', 'Medium'], ['#d4552b', 'High'], ['#9b1c1c', 'Severe']],
   };
   let live = false, failed = false;

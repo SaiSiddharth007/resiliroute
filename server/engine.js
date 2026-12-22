@@ -13,7 +13,7 @@ import network from './data/network.js';
 import bridgesData from './data/bridges.js';
 import borders from './data/borders.js';
 import { CorridorGraph } from '../shared/network.js';
-import { cumulativeKm, sampleLine, nearestOnLine, haversineKm, GridIndex, pointInRing, bboxOf, overlapRatio, simplify, inBbox, decodePolyline } from '../shared/geo.js';
+import { cumulativeKm, sampleLine, nearestOnLine, haversineKm, GridIndex, pointInRing, bboxOf, overlapRatio, simplify, inBbox, decodePolyline, pointAtKm } from '../shared/geo.js';
 import {
   VEHICLES, CARGO, REPORT_TYPES, segmentComponents, speedMultiplier, terrainSpeed, terrainSusceptibility,
   routeScore, riskLabel, generalisedCost, fuelLitres, patternCongestion, officialScore, imdRainCategory, clamp, COMPONENT_LABELS,
@@ -318,6 +318,16 @@ function simulate(A, departMs, vehicle, wx, cal = UNCALIBRATED) {
   };
 }
 
+/** Stretches reported closed in the driver's direction, near ones joined. A few metres is map-matching noise. */
+export function closuresOf(traffic) {
+  const out = [];
+  for (const s of (traffic?.sections || []).filter((x) => x.category === 'ROAD_CLOSURE').sort((a, b) => a.fromKm - b.fromKm)) {
+    const last = out.at(-1), km = s.toKm - s.fromKm;
+    if (last && s.fromKm - last.toKm < 2) { last.toKm = Math.max(last.toKm, s.toKm); last.km += km; } else out.push({ fromKm: s.fromKm, toKm: s.toKm, km });
+  }
+  return out.filter((c) => c.km >= 0.2);
+}
+
 // ——— presentation ———
 function viaLabel(A, from, to) {
   const simple = simplify(A.coords, 0.001);
@@ -424,6 +434,11 @@ function present(c, A, S, ctx, traffic) {
     }
   });
   for (const r of A.crowdHits) hazards.push({ id: r.id, kind: 'crowd', source: 'Driver report', type: r.type, title: REPORT_TYPES[r.type].label, detail: r.note || r.road || '', severity: r.severity, km: Math.round(r.km), lon: r.lon, lat: r.lat, confidence: r.confidence, confirmations: r.confirmations, published: r.published });
+  const closures = closuresOf(traffic), closedKm = Math.round(closures.reduce((t, c) => t + c.km, 0) * 10) / 10, cumKm = cumulativeKm(A.coords);
+  for (const c of closures) {
+    const [lon, lat] = pointAtKm(A.coords, cumKm, c.fromKm);
+    hazards.push({ id: `closed-${c.fromKm.toFixed(1)}`, kind: 'closure', source: 'TomTom', type: 'blocked', title: 'Road closed', detail: `${Math.max(0.1, c.km).toFixed(1)} km reported closed`, severity: 'Severe', km: Math.round(c.fromKm * 10) / 10, lon, lat });
+  }
   hazards.sort((a, b) => a.km - b.km);
   const via = viaLabel(A, from, to);
   const refs = routeRefs(c.route);
@@ -436,7 +451,7 @@ function present(c, A, S, ctx, traffic) {
     arrival: departMs + eta * 60e3,
     breakdown: { drive: Math.round(S.baseMin), weather: Math.round(S.weatherMin), traffic: Math.round(S.trafficMin), reports: Math.round(S.reportMin) },
     traffic: traffic ? { provider: 'tomtom', liveMin: Math.round(traffic.liveMin), typicalMin: Math.round(traffic.historicMin), freeMin: Math.round(traffic.freeMin), liveDelayMin: Math.round(traffic.delayMin), typicalDelayMin: Math.round(traffic.historicMin - traffic.freeMin), sections: traffic.sections } : { provider: 'pattern', liveDelayMin: Math.round(S.trafficMin) },
-    score: S.score, risk: riskLabel(S.score), blocked: S.blocked,
+    score: S.score, risk: riskLabel(S.score), blocked: S.blocked, closedKm, closures: closures.map((c) => [Math.round(c.fromKm), Math.round(c.toKm)]),
     components: Object.fromEntries(Object.entries(S.comps).map(([k, v]) => [k, { ...v, label: COMPONENT_LABELS[k] }])),
     // the measured values behind the risk, so a zero can be explained
     conditions: {
@@ -456,7 +471,7 @@ function present(c, A, S, ctx, traffic) {
     geometry: encodePolyline(simplify(A.coords, 0.00012)),
     steps: compactSteps(c.route),
     advisories: advisories(A, S, vehicle, cargo, clockH, departMs),
-    cost: generalisedCost(eta, S.score, ctx.safety, S.blocked, A.violations.length),
+    cost: generalisedCost(eta, S.score, ctx.safety, S.blocked, A.violations.length) + (closedKm ? 1e5 + closedKm * 100 : 0),
   };
 }
 
@@ -502,7 +517,8 @@ export async function planRoutes(body) {
 
   // rank
   const feasible = routes.filter((r) => Number.isFinite(r.cost));
-  const pool = feasible.length ? feasible : routes;
+  const open = feasible.filter((r) => !r.closedKm); // a road with a closed stretch is a last resort, however quick
+  const pool = open.length ? open : feasible.length ? feasible : routes;
   const rec = pool.reduce((a, b) => (b.cost < a.cost ? b : a));
   const fastest = pool.reduce((a, b) => (b.etaMin < a.etaMin ? b : a));
   // a one-point difference in risk is noise: among near-equal routes, the quicker one is the safest choice
@@ -514,6 +530,7 @@ export async function planRoutes(body) {
     if (r === fastest) r.tags.push('fastest');
     if (r === safest) r.tags.push('safest');
     if (r.blocked) r.tags.push('blocked');
+    if (r.closedKm) r.tags.push('closed');
     if (r.bridges.violations.length) r.tags.push('bridge-limit');
   }
   const recA = analysed[routes.indexOf(rec)];

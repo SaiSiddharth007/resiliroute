@@ -116,7 +116,7 @@ export function startNavigation({ route, request, onReplan, colour = 'risk' }) {
     addLayer(map, { id: 'nav-route', type: 'line', source: 'nav-route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': traffic ? FLOW_COLOR : RISK_COLOR, 'line-width': 8 } });
     addLayer(map, { id: 'nav-done', type: 'line', source: 'nav-done', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#9aa69f', 'line-width': 8 } });
     setData(map, 'nav-hz', fc(route.hazards.map((x) => ({ type: 'Feature', properties: { kind: x.kind }, geometry: { type: 'Point', coordinates: [x.lon, x.lat] } }))));
-    addLayer(map, { id: 'nav-hz', type: 'circle', source: 'nav-hz', paint: { 'circle-radius': 9, 'circle-color': ['match', ['get', 'kind'], 'crowd', '#9b1c1c', '#cf8d22'], 'circle-stroke-color': '#fff', 'circle-stroke-width': 3 } });
+    addLayer(map, { id: 'nav-hz', type: 'circle', source: 'nav-hz', paint: { 'circle-radius': 9, 'circle-color': ['match', ['get', 'kind'], ['crowd', 'closure'], '#9b1c1c', '#cf8d22'], 'circle-stroke-color': '#fff', 'circle-stroke-width': 3 } });
   }
 
   // ——— wake lock ———
@@ -265,7 +265,7 @@ export function startNavigation({ route, request, onReplan, colour = 'risk' }) {
     const box = $('#m-hazard', root);
     if (!next) { box.innerHTML = ''; return; }
     const d = Math.max(0, next.km - S.along);
-    box.innerHTML = `<div class="hazard-ahead ${next.kind === 'crowd' ? '' : 'warn'}">${icon('alert')}<div style="flex:1"><div>${esc(next.title)} in ${fmtKm(d)}</div><div style="font-size:12.5px;opacity:.85;font-weight:450">${esc(next.source)}${next.detail ? ' · ' + esc(next.detail).slice(0, 90) : ''}</div></div></div>`;
+    box.innerHTML = `<div class="hazard-ahead ${next.kind === 'crowd' || next.kind === 'closure' ? '' : 'warn'}">${icon('alert')}<div style="flex:1"><div>${esc(next.title)} in ${fmtKm(d)}</div><div style="font-size:12.5px;opacity:.85;font-weight:450">${esc(next.source)}${next.detail ? ' · ' + esc(next.detail).slice(0, 90) : ''}</div></div></div>`;
     if (d <= 5 && !S.hazardSpoken.has(next.id)) {
       S.hazardSpoken.add(next.id);
       say([LINES[`hz-${next.type}`] ? `hz-${next.type}` : 'hz-official', `km-${d < 0.7 ? 0 : Math.min(5, Math.round(d))}`]);
