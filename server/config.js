@@ -1,7 +1,6 @@
 // Central configuration. Secrets only ever come from environment variables.
 
-// The repository moved accounts; the old address stays as a fallback for the history log.
-export const REPOS = [process.env.RR_REPO, 'SaiSiddharth007/resiliroute', 'omg-boy/resiliroute'].filter(Boolean);
+export const REPOS = [process.env.RR_REPO, 'SaiSiddharth007/resiliroute'].filter(Boolean);
 export const DATA_BRANCH = 'data';
 export const rawUrls = (file) => REPOS.map((r) => `https://raw.githubusercontent.com/${r}/${DATA_BRANCH}/${file}`);
 
