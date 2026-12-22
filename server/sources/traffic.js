@@ -1,5 +1,5 @@
 // Traffic: live TomTom data when TOMTOM_API_KEY is configured, otherwise the pattern model.
-import { fetchWithTimeout } from '../http.js';
+import { fetchWithTimeout, cached } from '../http.js';
 import { TOMTOM_KEY } from '../config.js';
 import { cumulativeKm, nearestOnLine } from '../../shared/geo.js';
 
@@ -29,6 +29,9 @@ export async function tomtomRouteTraffic(coords, { departAt, vehicle } = {}) {
     params.set('vehicleCommercial', 'true');
   }
   if (departAt && Date.parse(departAt) > Date.now() + 5 * 60e3) params.set('departAt', new Date(departAt).toISOString().slice(0, 19));
+  // one TomTom request per road, vehicle and 5 minutes, to stay inside the free monthly allowance
+  const id = [pts.length, ...[0.2, 0.4, 0.6, 0.8].map((f) => pts[Math.floor(pts.length * f)].map((v) => v.toFixed(3))), a, b, params.get('vehicleWeight'), Math.floor((Date.parse(departAt) || Date.now()) / 300e3)].join('|');
+  return cached(`tt:${id}`, 5 * 60e3, async () => {
   const url = `https://api.tomtom.com/routing/1/calculateRoute/${a[1]},${a[0]}:${b[1]},${b[0]}/json?${params}`;
   const res = await fetchWithTimeout(url, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -56,6 +59,7 @@ export async function tomtomRouteTraffic(coords, { departAt, vehicle } = {}) {
     delayMin: (s.trafficDelayInSeconds || 0) / 60,
     sections,
   };
+  });
 }
 
 /** Proxy a TomTom raster traffic tile so the key never reaches the browser. */

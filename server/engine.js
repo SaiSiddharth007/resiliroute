@@ -478,7 +478,7 @@ export async function planRoutes(body) {
   const wx = await weatherForPoints(analysed.flatMap((A) => A.segs.map((s) => s.mid)));
   const provider = trafficProvider();
   const traffic = provider === 'tomtom'
-    ? await Promise.all(analysed.map((A) => tomtomRouteTraffic(A.coords, { departAt: new Date(departMs).toISOString(), vehicle }).catch(() => null)))
+    ? await Promise.all(analysed.map((A) => tomtomRouteTraffic(A.coords, { departAt: new Date(departMs).toISOString(), vehicle }).catch((e) => { console.error('tomtom', e.message); return null; })))
     : analysed.map(() => null);
 
   const ctx = { vehicle, cargo, clockH, departMs, from, to, safety, fuelPrice };
@@ -510,7 +510,7 @@ export async function planRoutes(body) {
   return {
     generated: now,
     request: { from: { lon: from[0], lat: from[1], label: body.from?.label || null }, to: { lon: to[0], lat: to[1], label: body.to?.label || null }, vehicle: vehicle.id, weightT: vehicle.gvw, cargo, clockH, departAt: departMs, safety, fuelPrice },
-    trafficProvider: provider,
+    trafficProvider: traffic.some(Boolean) ? 'tomtom' : 'pattern', // what was actually used, not what is configured
     sources: Object.fromEntries(Object.entries(hzRaw.status).map(([k, v]) => [k, v === 'ok'])),
     routes,
     advisor,
