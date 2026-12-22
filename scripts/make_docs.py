@@ -146,13 +146,14 @@ story += [P('1 · OVERVIEW', 'eyebrow'), P('What ResiliRoute is', 'h1'),
           P(f'Anyone can use it straight away. Drivers need no login and no app-store install; only the control room has a PIN. It runs in a phone or desktop browser and can be installed as a Progressive Web App. Live at <b>{LIVE}</b>; source at <b>{REPO}</b>.')]
 story.append(table([
     ['Capability', 'What the user gets'],
-    ['Resilient route planning', 'Up to four real road alternatives, ranked by a time-versus-risk trade-off the driver controls. Each route shows ETA, distance, a 0–100 risk score, diesel litres and cost, CO2, climb, bridges and plain-language advisories.'],
+    ['Resilient route planning', 'Up to four real roads on the map with time labels, and one-tap choice of Balanced (recommended), Fastest or Safest. Each shows ETA, distance, a 0–100 risk score, diesel litres and cost, CO2, climb, bridges and plain-language advisories. Vehicle, weight and cargo can be changed in place. Routes that leave India are rejected.'],
+    ['3D corridor models', 'Interactive relief of Sela Pass, the Teesta Valley and Dimapur–Kohima on the home page, built from real elevation data. A rain slider recolours the road using the same risk model.'],
     ['Time-aware risk', 'Every kilometre is scored for the forecast hour the vehicle will actually reach it, not for "today" in general.'],
     ['Departure advisor', 'The recommended route is re-simulated for departures up to 48 h ahead. The advisor says when leaving later is meaningfully safer, and why (for example, more of the hill sections are driven in daylight).'],
     ['Live corridor board', 'All 38 NER corridors are scored continuously: Open / Caution / High / Severe / Disrupted, with rainfall, 24-h risk peak, alerts and reports.'],
     ['Official alerts', 'IMD / SDMA warnings from NDMA SACHET with exact district polygons, intersected with each route at the time of passage.'],
     ['Driver hazard mesh', 'One-tap reports (landslide, blockage, flood, accident, bridge limit, fog, traffic, road work). Reports are queued offline, confirmed or cleared by other drivers, and confidence-weighted.'],
-    ['Drive mode', 'Turn-by-turn guidance with voice, warnings before reported hazards, automatic re-routing when off route, screen wake-lock, and a demo simulator.'],
+    ['Drive mode', 'Turn-by-turn guidance in a recorded human-sounding voice that also works offline, warnings before reported hazards, automatic re-routing when off route, screen wake-lock, and a demo simulator.'],
     ['Dead-man switch & SOS', 'If the vehicle stops unexpectedly, the app asks the driver to check in. With no answer, it sends an SOS with the last position. The control room sees the vehicle, a search corridor along the road ahead, and can acknowledge back to the driver.'],
     ['Live operations', 'PIN-protected control-room dashboard: vehicles on trips, SOS queue, hazard feed, corridor table, rain radar, earthquakes, desktop alerts and alarm sound.'],
     ['Insights (history)', 'Daily corridor risk index, 12 months of rainfall, 2014–2025 monsoon calendar, earthquakes since 2000, past floods and cyclones, and the hourly snapshot log.'],
@@ -202,6 +203,7 @@ story.append(table([
     ['NASA EONET v3', 'Open natural events (floods, storms, landslides; wildfires shown but not scored); event history since 2010', 'eonet.gsfc.nasa.gov/api/v3/events', 'NASA open data'],
     ['GDACS', 'Current disaster alerts (14 days) and historical floods, cyclones and earthquakes since 2010 for India, Bangladesh, Myanmar, Bhutan', 'gdacs.org/gdacsapi/api/events/geteventlist/SEARCH', 'EU JRC / UN OCHA; free with attribution'],
     ['USGS Earthquake Catalog (FDSN)', 'Earthquakes M3+ in the last 7 days (live; M4.5+ within 80 km raises slope risk); M4.5+ since 2000 for history (735 events)', 'earthquake.usgs.gov/fdsnws/event/1/query', 'US Government public domain'],
+    ['Natural Earth (via world-atlas)', 'Borders of Bangladesh, Bhutan, Myanmar and Nepal, used to reject routes that leave India', 'npm world-atlas, countries-10m', 'Public domain'],
     ['RainViewer', 'Live precipitation radar overlay (latest frame, max zoom 7 on the free tier)', 'api.rainviewer.com/public/weather-maps.json; tilecache.rainviewer.com', 'Free public API with attribution'],
     ['Photon (komoot)', 'Place search and autocomplete biased to the NER; reverse geocoding for map pins and GPS', 'photon.komoot.io/api, /reverse', 'Public instance, fair use; OSM data ODbL'],
     ['TomTom Routing & Traffic (optional)', 'Live and historic traffic travel time and jam sections per route; live traffic tile layer through a server proxy', 'api.tomtom.com/routing/1/calculateRoute; /traffic/map/4/tile', 'Commercial API with free tier; needs TOMTOM_API_KEY (not set in this deployment)'],
@@ -217,6 +219,8 @@ story.append(table([
     ['Component', 'Version', 'Licence'],
     ['MapLibre GL JS', '6.23', 'BSD-3-Clause'],
     ['Lucide icons', '1.94', 'ISC'],
+    ['three.js (3D corridor models)', '0.188', 'MIT'],
+    ['Kokoro-82M (used once to record the voice clips)', '1.0', 'Apache 2.0'],
     ['Vite (build tool)', '8.4', 'MIT'],
     ['Geist, Geist Mono (Google Fonts)', 'variable', 'SIL Open Font License 1.1'],
     ['Node.js runtime', '22', 'MIT'],
@@ -244,7 +248,7 @@ story.append(table([
 ], [34 * mm, W - 34 * mm]))
 story += [P('Combination, scoring and ranking', 'h3'),
           P('segment risk = 1 − Π(1 − c_i)                       (probabilistic OR of independent hazards)<br/>route score = 100 × (0.5·mean + 0.35·p90 + 0.15·peak)   (length-weighted)<br/>labels: < 25 Low · < 45 Moderate · < 65 High · otherwise Severe<br/>cost = ETA × (1 + (0.2 + 2.3·safety) × (score/100)^1.3) + 600 min × bridge violations   (blocked → ∞)', 'formula'),
-          P('Ranking marks the route with the lowest cost as <b>Recommended</b>, the lowest ETA as <b>Fastest</b> and the lowest score as <b>Safest</b>. The driver\'s Fastest↔Safest slider sets <i>safety</i> (0–1). Corridor status on the live board uses r = max(risk now, 0.8 × 24-h peak): ≥ 0.70 Severe, ≥ 0.48 High, ≥ 0.25 Caution, otherwise Open; any confident blockage marks it Disrupted.')]
+          P('Ranking marks the route with the lowest cost as <b>Recommended</b>, the lowest ETA as <b>Fastest</b> and the lowest score as <b>Safest</b>. The Balanced route uses <i>safety</i> = 0.6. Scores within one point of the lowest count as equally safe, and the quicker road is chosen. Corridor status on the live board uses r = max(risk now, 0.8 × 24-h peak): ≥ 0.70 Severe, ≥ 0.48 High, ≥ 0.25 Caution, otherwise Open; any confident blockage marks it Disrupted.')]
 story += [P('Realistic speeds', 'h3'),
           P('Routing engines assume about 80 km/h on every national highway. ResiliRoute recalibrates each kilometre from its geometry and terrain, then applies the vehicle class, weather and traffic:'),
           P('curvature: 60 / (1 + 1.5·(sinuosity − 1))     hills: relief > 150 m → max(30, 60 − 0.05·(relief − 150))<br/>steep (>6%): × max(0.7, 1 − 0.03·(grade − 6))     car speed = min(engine, curvature, hills) × steep, floor 10 km/h<br/>vehicle: × speed factor, capped at vmax; grade > 4%: × max(0.45, 1 − sensitivity·(grade − 4)·0.05)<br/>rain ≥ 2.5 / 7.6 / 16 mm/h: × 0.9 / 0.8 / 0.7    visibility < 1000 / 500 / 200 m: × 0.9 / 0.8 / 0.6', 'formula'),
@@ -313,6 +317,8 @@ story += B(['Guwahati → Imphal returned three real alternative corridors: NH 2
             'Production checks: all endpoints return 200 from bom1; all five live hazard sources report "ok"; a cold route plan takes about 4–7 s; two GitHub Actions collector runs succeeded and the data branch updated.',
             'Driver mesh storage on the live site: a test report and an SOS delivered 30 minutes late were returned correctly in 40 of 40 parallel reads, and again in 40 of 40 after a redeploy cleared server memory. Redis outage and recovery were tested against a local stand-in.',
             'Control-room PIN: trip and SOS data was refused without a session, with forged cookies and with altered URLs; strangers could not acknowledge an SOS; of 20 simultaneous guesses, 5 were checked and 15 blocked; drivers could still send SOS without signing in.',
+            'Border check: Guwahati → Agartala and Shillong → Agartala had been routed through 183 km of Bangladesh. All tested trips now stay in India.',
+            'Voice: all 208 recorded lines were transcribed by a separate speech recogniser and matched the script, apart from spelling ("bear" and "bare").',
             'Layouts checked at 1440 px desktop and a 375 px phone, in day and night themes.'])
 
 # 10 Limitations

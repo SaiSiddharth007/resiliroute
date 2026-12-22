@@ -17,7 +17,7 @@
       "destination": "/api/index?__p=:path*"
     },
     {
-      "source": "/((?!api/|assets/|data/).*)",
+      "source": "/((?!api/|assets/|data/|voice/).*)",
       "destination": "/index.html"
     }
   ],
@@ -46,6 +46,15 @@
         {
           "key": "Cache-Control",
           "value": "public, max-age=3600, stale-while-revalidate=86400"
+        }
+      ]
+    },
+    {
+      "source": "/voice/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=604800, stale-while-revalidate=2592000"
         }
       ]
     }

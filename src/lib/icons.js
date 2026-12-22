@@ -1,5 +1,5 @@
 import {
-  Navigation, Siren, TriangleExclamationPoint, Mountain, CloudRain, MapPin, LocateFixed, Truck, Clock,
+  Navigation, Bus, Siren, TriangleExclamationPoint, Mountain, CloudRain, MapPin, LocateFixed, Truck, Clock,
   WifiOff, Radio, ShieldCheck, Layers, ArrowRight, ArrowUp, ArrowLeft, CornerUpLeft, CornerUpRight, Volume2, VolumeX,
   X, Crosshair, Search, Activity, Gauge, Fuel, WavesHorizontal, Construction, CarFront, Megaphone, Share2, Phone,
   CircleCheck, Info, ChevronRight, ChevronDown, Timer, Flag, Droplets, CloudFog, Moon, Sun, Radar, TrendingUp,
@@ -9,7 +9,7 @@ import {
 } from 'lucide';
 
 const ICONS = {
-  nav: Navigation, siren: Siren, alert: TriangleExclamationPoint, mountain: Mountain, rain: CloudRain, pin: MapPin,
+  nav: Navigation, bus: Bus, siren: Siren, alert: TriangleExclamationPoint, mountain: Mountain, rain: CloudRain, pin: MapPin,
   locate: LocateFixed, truck: Truck, clock: Clock, offline: WifiOff, radio: Radio, shield: ShieldCheck,
   layers: Layers, right: ArrowRight, up: ArrowUp, left: ArrowLeft, turnLeft: CornerUpLeft, turnRight: CornerUpRight,
   volume: Volume2, mute: VolumeX, x: X, crosshair: Crosshair, search: Search, activity: Activity, gauge: Gauge,

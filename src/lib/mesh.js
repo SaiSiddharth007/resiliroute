@@ -81,8 +81,8 @@ export const mesh = {
   },
   async sos({ lat, lon, tripId, reason, name, vehicleNo, phone, routeName, speed, auto, demo }) {
     const payload = { v: 1, kind: 'sos', id: uid(), tripId, lat, lon, reason, name, vehicleNo, phone, routeName, speed, auto: !!auto, demo: !!demo, by: store.device, t: Date.now() };
-    await send('fleet', payload);
-    return payload;
+    const { queued } = await send('fleet', payload);
+    return { ...payload, queued };
   },
   /** Control room only. Throws unless the server accepted it, so an SOS never looks handled when it is not. */
   ack(sosId) { return post('fleet', [{ v: 1, kind: 'ack', ref: sosId, by: store.device, t: Date.now() }]); },

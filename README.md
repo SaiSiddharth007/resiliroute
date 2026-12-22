@@ -7,11 +7,13 @@
 ## What it does
 
 - **Plan resilient routes.** Alternative corridors come from A* on a 38-link North-East highway graph, turned into real road geometry by OSRM. Every kilometre is then priced for the hour the vehicle will actually reach it: forecast rain, visibility, wind, night driving on hill roads, official alerts, earthquakes, driver reports, gradient and bridges.
+- **Balanced, Fastest and Safest.** All alternatives are drawn on the map with time labels; one tap switches between them. Routes that leave India or double back on themselves are rejected.
+- **Plain-language risk.** Every check shows the measured value behind it, including the ones that are clear.
 - **Departure advisor.** The recommended route is re-simulated for departures over the next 48 hours, and the app says when leaving later is safer, and why.
 - **Live corridor board.** All 38 corridors are scored continuously and shown as Open / Caution / High / Severe / Disrupted.
 - **Official alerts.** IMD and State Disaster Management Authority warnings come from NDMA SACHET (CAP), with their district polygons.
 - **Driver mesh.** One-tap hazard reports: landslide, blockage, flood, accident, bridge limit, fog, traffic. Reports made offline are queued and sent when signal returns. Other drivers can confirm or clear a report, and confidence decays with age.
-- **Drive mode.** Turn-by-turn guidance with voice (Web Speech), warnings before reported hazards, off-route re-routing, and wake lock.
+- **Drive mode.** Turn-by-turn guidance in ResiliRoute's own recorded voice (works offline), warnings before reported hazards, off-route re-routing, and wake lock.
 - **Dead-man switch and SOS.** If the vehicle stops unexpectedly, the app asks the driver to check in. With no answer, it sends an SOS with the last position, and the control room sees a search corridor along the route ahead.
 - **Live operations dashboard (PIN-protected).** Vehicles on trips, SOS alerts with acknowledgement, the hazard feed, a corridor table, rain radar and earthquakes.
 - **Insights.** A daily corridor risk index, 12 months of rainfall, a monsoon calendar (2014–2025), earthquakes since 2000, past disasters, and the hourly snapshot log.
@@ -30,6 +32,8 @@ server/meshstore.js       Driver mesh store: Upstash Redis with an in-memory cop
 shared/                   Isomorphic: geo maths, A* corridor graph, risk model, places
 scripts/build-network.js  Builds the study-zone network (OSM geometry, terrain, bridges, climatology)
 scripts/backfill.js       Backfills the daily corridor risk index from archived rainfall
+scripts/build-relief.js   Terrain grids for the 3D corridor models on the home page
+scripts/build-voice.mjs   Records the guidance voice (src/lib/voiceLines.js → public/voice)
 scripts/collect.js        Hourly collector (GitHub Actions) → `data` branch history log
 ```
 
@@ -41,7 +45,7 @@ For each ~1 km segment, at the forecast hour the vehicle is there:
 - **Flooding** (low-lying valley roads × 24 h rain), **visibility**, **wind**, **night hill driving**, **official alerts** (severity × event relevance), **driver reports** (type × confidence), **recent earthquakes**, and **hill-road exposure**.
 - The parts are combined as a probabilistic OR: risk = 1 − Π(1 − cᵢ).
 - Route score = 0.5·mean + 0.35·p90 + 0.15·peak.
-- Generalised cost = ETA × (1 + w·score^1.3), where w comes from the Fastest↔Safest slider. Blocked links are impassable, and bridge limits below the vehicle's weight are penalised.
+- Generalised cost = ETA × (1 + w·score^1.3), with a fixed balanced weight for the Balanced route. Blocked links are impassable, and bridge limits below the vehicle's weight are penalised.
 
 Speeds are recalibrated per km for curvature, relief and gradient, because routing engines assume ~80 km/h on every highway. They are then adjusted per vehicle class, for weather and for traffic.
 
@@ -58,6 +62,8 @@ Speeds are recalibrated per km for curvature, relief and gradient, because routi
 | Natural events | NASA EONET, GDACS |
 | Earthquakes | USGS FDSN event service |
 | Rain radar | RainViewer |
+| Neighbouring borders | Natural Earth 1:10m (public domain) |
+| Guidance voice | Recorded with Kokoro-82M (Apache 2.0) |
 | Place search | Photon (komoot, OSM) |
 | Live traffic (optional) | TomTom Routing & Traffic (set `TOMTOM_API_KEY`) |
 

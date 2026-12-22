@@ -17,7 +17,7 @@ import { VEHICLES, CARGO, REPORT_TYPES } from '../../shared/risk.js';
 import { QUICK_TRIPS, NODE_BY_ID } from '../../shared/places.js';
 import { decodePolyline, cumulativeKm, pointAtKm } from '../../shared/geo.js';
 
-const TAG_LABEL = { recommended: ['Recommended', 'badge-forest'], fastest: ['Fastest', 'badge-neutral'], safest: ['Safest', 'badge-low'], blocked: ['Blocked', 'badge-severe'], 'bridge-limit': ['Bridge limit', 'badge-high'] };
+const TAG_LABEL = { recommended: ['Balanced · Recommended', 'badge-forest'], fastest: ['Fastest', 'badge-neutral'], safest: ['Safest', 'badge-low'], blocked: ['Blocked', 'badge-severe'], 'bridge-limit': ['Bridge limit', 'badge-high'] };
 const ROUTE_TINT = ['#e05d3c', '#2f6f9f', '#7a4fa0', '#a0783a'];
 
 function parsePlace(s) {
@@ -26,6 +26,7 @@ function parsePlace(s) {
   const p = { lat: +lat, lon: +lon, label: rest.join(',') || 'Pinned location' };
   return Number.isFinite(p.lat) && Number.isFinite(p.lon) ? p : null;
 }
+let lastPlan = null;
 const placeParam = (p) => `${p.lat.toFixed(5)},${p.lon.toFixed(5)},${p.label}`;
 
 export async function mount(root, params) {
@@ -33,9 +34,8 @@ export async function mount(root, params) {
     from: parsePlace(params.get('from')),
     to: parsePlace(params.get('to')),
     vehicle: params.get('v') || store.settings.vehicle,
-    weightT: +(params.get('w') || store.settings.weightT),
+    weightT: +params.get('w') || VEHICLES[params.get('v')]?.gvw || store.settings.weightT,
     cargo: params.get('c') || store.settings.cargo,
-    safety: store.settings.safety,
     departMode: 'now',
     departAt: null,
     result: null,
@@ -160,11 +160,6 @@ export async function mount(root, params) {
             <div class="field"><label>Departure</label><select class="input" id="f-dep"><option value="now">Leave now</option><option value="later" ${S.departMode === 'later' ? 'selected' : ''}>Leave later…</option></select></div>
           </div>
           <div class="field" id="f-when-wrap" style="${S.departMode === 'later' ? '' : 'display:none'}"><label>Departure time (next 48 h)</label><input class="input" type="datetime-local" id="f-when"></div>
-          <div class="field" style="margin-top:4px">
-            <label>Priority</label>
-            <input type="range" class="slider" id="f-safety" min="0" max="1" step="0.05" value="${S.safety}">
-            <div class="slider-row"><span>Fastest</span><span>Balanced</span><span>Safest</span></div>
-          </div>
           <details class="more"><summary>${icon('chevronDown', 'icon-sm')} More options</summary>
             <div class="grid-2" style="margin-top:10px">
               <div class="field"><label>Diesel price ₹/L</label><input class="input num" type="number" id="f-fuel" min="40" max="200" step="0.5" value="${store.settings.fuelPrice}"></div>
@@ -188,7 +183,6 @@ export async function mount(root, params) {
     $('#f-veh', scroll).addEventListener('change', (e) => { S.vehicle = e.target.value; S.weightT = VEHICLES[S.vehicle].gvw; $('#f-wt', scroll).value = S.weightT; });
     $('#f-wt', scroll).addEventListener('change', (e) => (S.weightT = +e.target.value));
     $('#f-cargo', scroll).addEventListener('change', (e) => { S.cargo = e.target.value; $('#f-clock', scroll).placeholder = CARGO[S.cargo].clockH || '—'; });
-    $('#f-safety', scroll).addEventListener('input', (e) => (S.safety = +e.target.value));
     const when = $('#f-when', scroll);
     const pad = (n) => String(n).padStart(2, '0');
     const local = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
@@ -212,7 +206,7 @@ export async function mount(root, params) {
       S.departAt = S.departMode === 'later' ? new Date(when.value).getTime() : null;
       S.fuelPrice = +$('#f-fuel', scroll).value || 92;
       S.clockH = +$('#f-clock', scroll).value || null;
-      store.saveSettings({ vehicle: S.vehicle, weightT: S.weightT, cargo: S.cargo, safety: S.safety, fuelPrice: S.fuelPrice });
+      store.saveSettings({ vehicle: S.vehicle, weightT: S.weightT, cargo: S.cargo, fuelPrice: S.fuelPrice });
       plan();
     });
   }
@@ -232,10 +226,19 @@ export async function mount(root, params) {
   }
 
   // ——— planning ———
+  const tripUrl = (go) => `/plan?${new URLSearchParams({ from: placeParam(S.from), to: placeParam(S.to), v: S.vehicle, w: S.weightT, c: S.cargo, ...(go ? { go: '1' } : {}) })}`;
+  function show(result) {
+    S.result = result;
+    S.sel = Math.max(0, result.routes.findIndex((r) => r.tags.includes('recommended')));
+    S.pick = 'recommended';
+    S.tab = 'overview';
+    renderResults();
+    drawRoutes();
+  }
   async function plan() {
     if (!S.from || !S.to) return toast('Choose a start and a destination.', { type: 'err' });
     drawOD();
-    history.replaceState({}, '', `/plan?${new URLSearchParams({ from: placeParam(S.from), to: placeParam(S.to), v: S.vehicle, w: S.weightT, c: S.cargo })}`);
+    history.replaceState({}, '', tripUrl(true)); // go=1: a refresh or theme switch brings the results back
     const stepsTxt = ['Finding road corridors (OSM + A*)', 'Profiling terrain, gradients & bridges', 'Timing weather along the route', 'Checking official alerts & driver reports', 'Ranking by time and risk'];
     scroll.innerHTML = `<div class="panel-section"><div class="eyebrow">Planning</div><h3 style="font-size:19px;margin:6px 0 14px">${esc(S.from.label)} → ${esc(S.to.label)}</h3><div class="loading-steps">${stepsTxt.map((t, i) => `<div class="ls ${i === 0 ? 'on' : ''}"><span class="b"></span>${t}</div>`).join('')}</div></div>`;
     let k = 0;
@@ -243,7 +246,7 @@ export async function mount(root, params) {
       const ls = $$('.ls', scroll);
       if (k < ls.length - 1) { ls[k].className = 'ls done'; ls[k].querySelector('.b').innerHTML = icon('check', 'icon-sm'); k++; ls[k].className = 'ls on'; }
     }, 1300);
-    const body = { from: S.from, to: S.to, vehicle: S.vehicle, weightT: S.weightT, cargo: S.cargo, safety: S.safety, fuelPrice: S.fuelPrice || store.settings.fuelPrice, clockH: S.clockH || undefined, departAt: S.departAt ? new Date(S.departAt).toISOString() : undefined };
+    const body = { from: S.from, to: S.to, vehicle: S.vehicle, weightT: S.weightT, cargo: S.cargo, fuelPrice: S.fuelPrice || store.settings.fuelPrice, clockH: S.clockH || undefined, departAt: S.departAt ? new Date(S.departAt).toISOString() : undefined };
     let result;
     try {
       if (!navigator.onLine) throw Object.assign(new Error('offline'), { offline: true });
@@ -266,39 +269,47 @@ export async function mount(root, params) {
     clearInterval(tick);
     if (!alive) return;
     for (const r of result.routes) r.coords ||= decodePolyline(r.geometry);
-    S.result = result;
-    S.sel = 0;
-    S.tab = 'overview';
     store.addRecent({ from: S.from, to: S.to, vehicle: S.vehicle, weightT: S.weightT, cargo: S.cargo });
-    renderResults();
-    drawRoutes();
+    lastPlan = { url: tripUrl(true), at: Date.now(), result };
+    show(result);
   }
 
   // ——— results ———
   function renderResults() {
     const R = S.result;
     const sel = R.routes[S.sel];
-    const v = VEHICLES[R.request.vehicle];
     scroll.innerHTML = `
       <div class="panel-section" style="padding-bottom:14px">
         <button class="btn btn-ghost btn-sm" id="edit" style="margin-left:-10px">${icon('left', 'icon-sm')} Edit trip</button>
         <h3 style="font-size:19px;margin-top:6px">${esc(R.request.from.label || S.from.label)} → ${esc(R.request.to.label || S.to.label)}</h3>
-        <div class="muted" style="font-size:13px;margin-top:2px">${esc(v.label)} · ${R.request.weightT} t · ${esc(CARGO[R.request.cargo || 'general']?.label || '')} · departs ${fmtDayTime(R.request.departAt)}</div>
+        <div class="muted" style="font-size:13px;margin-top:2px">Departs ${fmtDayTime(R.request.departAt)}</div>
+        <div class="trip-ctl">
+          <label><span>Vehicle</span><select id="r-veh">${Object.values(VEHICLES).map((x) => `<option value="${x.id}" ${x.id === R.request.vehicle ? 'selected' : ''}>${x.label}</option>`).join('')}</select></label>
+          <label><span>Weight (t)</span><input id="r-wt" class="num" type="number" min="0.5" max="60" step="0.5" value="${R.request.weightT}"></label>
+          <label><span>Cargo</span><select id="r-cargo">${Object.values(CARGO).map((x) => `<option value="${x.id}" ${x.id === (R.request.cargo || 'general') ? 'selected' : ''}>${x.label}</option>`).join('')}</select></label>
+        </div>
         <div class="row-wrap" style="margin-top:10px">
           ${R.offline ? `<span class="badge badge-moderate">${icon('offline', 'icon-sm')} On-device estimate</span>` : `<span class="badge badge-low">${icon('radio', 'icon-sm')} Live · ${fmtTime(R.generated)}</span>`}
           ${!R.offline ? `<span class="badge badge-neutral">Traffic: ${R.trafficProvider === 'tomtom' ? 'TomTom live' : 'pattern model'}</span>` : ''}
           ${R.sources && Object.values(R.sources).some((x) => !x) ? `<span class="badge badge-moderate" title="${esc(Object.entries(R.sources).filter(([, x]) => !x).map(([k]) => k).join(', '))}">Some feeds delayed</span>` : ''}
         </div>
       </div>
-      ${R.advisor ? advisorBlock(R) : ''}
       <div class="panel-section">
-        <div class="row" style="justify-content:space-between;margin-bottom:10px"><div class="label">${R.routes.length} route${R.routes.length > 1 ? 's' : ''} found</div><span class="muted" style="font-size:12px">Risk score: lower is safer</span></div>
-        ${R.routes.map((r, i) => routeCard(r, i)).join('')}
+        ${pickerBlock(R)}
+        ${routeCard(sel, S.sel)}
+        ${R.routes.length > 1 ? `<div class="label" style="margin:16px 0 6px">Other ways, also on the map</div>${R.routes.map((r, i) => (i === S.sel ? '' : otherRow(r, i, sel))).join('')}` : '<p class="muted" style="font-size:13px;margin-top:12px">This is the only sensible road between these places. Other roads were longer than 1.6 times this one or crossed a border.</p>'}
       </div>
+      ${R.advisor ? advisorBlock(R) : ''}
       <div class="tabs" id="tabs">${['overview', 'hazards', 'weather', 'directions', 'bridges'].map((t) => `<button data-tab="${t}" class="${S.tab === t ? 'on' : ''}">${{ overview: 'Overview', hazards: `Hazards${sel.hazards.length ? ` (${sel.hazards.length})` : ''}`, weather: 'Weather', directions: 'Directions', bridges: `Bridges (${sel.bridges.count})` }[t]}</button>`).join('')}</div>
       <div id="tabbody"></div>`;
-    $('#edit', scroll).addEventListener('click', () => { S.result = null; renderForm(); drawOD(); });
-    $$('.route-card', scroll).forEach((c) => c.addEventListener('click', () => selectRoute(+c.dataset.i)));
+    // change vehicle, weight or cargo in place; the trip is re-planned straight away
+    const replan = (patch) => { Object.assign(S, patch); store.saveSettings({ vehicle: S.vehicle, weightT: S.weightT, cargo: S.cargo }); plan(); };
+    $('#r-veh', scroll).addEventListener('change', (e) => replan({ vehicle: e.target.value, weightT: VEHICLES[e.target.value].gvw }));
+    $('#r-wt', scroll).addEventListener('change', (e) => replan({ weightT: Math.min(60, Math.max(0.5, +e.target.value || VEHICLES[S.vehicle].gvw)) }));
+    $('#r-cargo', scroll).addEventListener('change', (e) => replan({ cargo: e.target.value }));
+    $('#edit', scroll).addEventListener('click', () => { S.result = null; history.replaceState({}, '', tripUrl(false)); renderForm(); drawOD(); });
+    $$('[data-i]', scroll).forEach((c) => c.addEventListener('click', () => selectRoute(+c.dataset.i)));
+    $$('[data-pick]', scroll).forEach((b) => b.addEventListener('click', () => selectRoute(byTag(b.dataset.pick), b.dataset.pick)));
     $$('[data-tab]', scroll).forEach((b) => b.addEventListener('click', () => { S.tab = b.dataset.tab; $$('[data-tab]', scroll).forEach((x) => x.classList.toggle('on', x === b)); renderTab(); }));
     $('#adv-apply', scroll)?.addEventListener('click', () => {
       S.departMode = 'later';
@@ -320,6 +331,24 @@ export async function mount(root, params) {
     </div>`;
   }
 
+  // ——— Balanced / Fastest / Safest ———
+  const PICKS = [['recommended', 'Balanced'], ['fastest', 'Fastest'], ['safest', 'Safest']];
+  const byTag = (t) => Math.max(0, S.result.routes.findIndex((r) => r.tags.includes(t)));
+  const names = (r) => PICKS.filter(([t]) => r.tags.includes(t)).map(([, n]) => n);
+  function pickerBlock(R) {
+    const rec = R.routes[byTag('recommended')], both = names(rec).slice(1).map((x) => x.toLowerCase());
+    return `<div class="picks" role="group" aria-label="Choose a route">${PICKS.map(([t, n]) => { const r = R.routes[byTag(t)]; return `<button type="button" data-pick="${t}" class="${S.pick === t ? 'on' : ''}" aria-pressed="${S.pick === t}"><b>${n}</b>${t === 'recommended' ? '<em>Recommended</em>' : ''}<span class="num">${fmtDur(r.etaMin)}</span><span>Risk ${r.score}</span></button>`; }).join('')}</div>
+      ${both.length ? `<p class="pick-note">${both.length === 2 ? 'One road wins all three right now: it is both the fastest and the safest.' : `The balanced road is also the ${both[0]} one right now.`}</p>` : ''}`;
+  }
+  const compare = (r, base) => {
+    const dt = Math.round(r.etaMin - base.etaMin), dr = r.score - base.score;
+    return `${Math.abs(dt) < 3 ? 'Same time' : `${fmtDur(Math.abs(dt))} ${dt > 0 ? 'longer' : 'quicker'}`}, ${Math.abs(dr) < 2 ? 'similar risk' : `${dr > 0 ? 'higher' : 'lower'} risk (${r.score})`}`;
+  };
+  function otherRow(r, i, base) {
+    const n = names(r);
+    return `<button type="button" class="other" data-i="${i}"><span><b>${n.length ? n.join(' · ') + ': ' : ''}${esc(r.name)}</b><small>${r.blocked ? 'Road reported blocked. ' : ''}${r.bridges.violations.length ? 'Bridge limit below your weight. ' : ''}${compare(r, base)}</small></span><span class="num">${fmtDur(r.etaMin)}</span></button>`;
+  }
+
   function routeCard(r, i) {
     const eta = r.etaMin;
     return `<div class="route-card ${i === S.sel ? 'sel' : ''}" data-i="${i}">
@@ -339,11 +368,40 @@ export async function mount(root, params) {
     </div>`;
   }
 
+  /** What is adding risk, and what was checked and found clear, each with the measured value behind it. */
+  function riskBlock(r) {
+    const C = r.components || {}, w = r.conditions, src = S.result.sources || {};
+    if (!w || !Object.keys(C).length) return '';
+    const hills = r.terrain.hillKm, km = (m) => (m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${Math.round(m)} m`), mm = `${Math.round(w.rain24)} mm of rain in 24 h`;
+    const alerts = r.hazards.filter((x) => x.kind === 'official').length, reports = r.hazards.filter((x) => x.kind === 'crowd').length;
+    const F = {
+      landslide: ['Landslides', `${mm} on slopes`, !hills ? 'Flat road, no slopes to slip' : w.rain24 < 2.5 ? 'No rain on the slopes' : `Only ${mm}`],
+      flood: ['Flooding', `${mm} on low ground`, w.rain24 < 2.5 ? 'No rain expected' : `${mm}, below flood level`],
+      visibility: ['Fog and visibility', `Down to ${km(w.visibility ?? 0)}`, w.visibility == null ? null : `You can see at least ${km(w.visibility)}`],
+      wind: ['Wind', `Gusts up to ${Math.round(w.gust ?? 0)} km/h`, w.gust == null ? null : `Gusts only up to ${Math.round(w.gust)} km/h`],
+      terrain: ['Hill road', `${hills} km of hills, up to ${r.terrain.maxGrade}% steep`, `Steepest slope is ${r.terrain.maxGrade}%`],
+      night: ['Driving hills at night', `${w.nightHillKm || 'Some'} km of hills after dark`, hills ? 'You pass the hills in daylight' : 'No hills on this road'],
+      official: ['Official warnings', `${alerts || 'A'} warning${alerts === 1 ? '' : 's'} on this road`, src.official === false ? null : 'None for this road'],
+      crowd: ['Driver reports', `${reports || 'A'} report${reports === 1 ? '' : 's'} on this road`, src.crowd === false ? null : 'Nobody has reported a problem'],
+      quake: ['Recent earthquakes', 'Strong shaking nearby in the last 3 days', src.quakes === false ? null : 'No strong ones nearby in 3 days'],
+    };
+    const word = (v) => (v < 10 ? 'Slight' : v < 25 ? 'Low' : v < 45 ? 'Medium' : v < 65 ? 'High' : 'Severe');
+    const on = [], clear = [], unknown = [];
+    for (const [k, [name, why, ok]] of Object.entries(F)) { const v = C[k]?.peak ?? 0; if (v >= 1) on.push([v, name, why]); else (ok == null ? unknown : clear).push([name, ok]); }
+    on.sort((a, b) => b[0] - a[0]);
+    return `<div class="panel-section">
+      <div class="label">What is adding risk</div>
+      <p class="muted" style="font-size:13px;margin:4px 0 8px">${on.length ? 'Shown at the worst point of the road, from 0 (no effect) to 100 (severe).' : `Nothing right now. All ${clear.length} checks came back clear.`}</p>
+      ${on.map(([v, n, why]) => `<div class="risk-row"><div><b>${n}</b><small>${esc(why)}</small></div><div class="meter"><span style="width:${Math.max(3, v)}%;background:${riskHex(v)}"></span></div><span class="risk-word">${word(v)} <span class="num">${v}</span></span></div>`).join('')}
+      ${unknown.map(([n]) => `<div class="risk-ok unknown">${icon('alert', 'icon-sm')}<b>${n}</b><span>No data right now, so this was not checked</span></div>`).join('')}
+      ${clear.length ? `<div class="label" style="margin:${on.length || unknown.length ? 14 : 4}px 0 4px">Checked and clear</div>${clear.map(([n, ok]) => `<div class="risk-ok">${icon('check', 'icon-sm')}<b>${n}</b><span>${esc(ok)}</span></div>`).join('')}` : ''}
+    </div>`;
+  }
+
   function renderTab() {
     const r = S.result.routes[S.sel];
     const el = $('#tabbody', scroll);
     if (S.tab === 'overview') {
-      const comps = Object.entries(r.components || {}).sort((a, b) => b[1].peak - a[1].peak);
       el.innerHTML = `
         <div class="panel-section">${r.advisories.length ? r.advisories.map((a) => `<div class="adv ${a.level}">${icon({ warn: 'alert', danger: 'blocked', ok: 'ok', info: 'info' }[a.level] || 'info')}<div>${esc(a.text)}</div></div>`).join('') : `<div class="adv ok">${icon('ok')}<div>No significant hazards expected on this route for your departure time.</div></div>`}</div>
         <div class="panel-section">
@@ -358,7 +416,7 @@ export async function mount(root, params) {
           ${r.traffic?.provider === 'tomtom' ? `<div class="muted" style="font-size:12.5px;margin-top:8px">Live traffic delay ${fmtDur(r.traffic.liveDelayMin)} vs typical ${fmtDur(Math.max(0, r.traffic.typicalDelayMin))} for this hour (TomTom historic speeds).</div>` : ''}
         </div>
         ${r.profile?.length ? `<div class="panel-section"><div class="row" style="justify-content:space-between"><div class="label">Elevation & risk profile</div><span class="muted num" style="font-size:12px" id="prof-read">${r.terrain.maxElev.toLocaleString('en-IN')} m max · ${r.terrain.maxGrade}% max grade</span></div><div style="margin-top:8px" id="prof">${profileChart(r.profile)}</div><div class="muted" style="font-size:12px">Band below the profile = risk when you pass. Blue ticks = rain at time of passage.</div></div>` : ''}
-        ${comps.length ? `<div class="panel-section"><div class="label" style="margin-bottom:6px">Link-cost components (peak on route)</div>${comps.map(([, c]) => `<div class="comp-row"><span>${esc(c.label)}</span><div class="meter"><span style="width:${Math.max(2, c.peak)}%;background:${riskHex(c.peak)}"></span></div><span class="num" style="text-align:right">${c.peak}</span></div>`).join('')}</div>` : ''}
+        ${riskBlock(r)}
         <div class="panel-section" style="border-bottom:0">
           <div class="grid-3" style="font-size:13px">
             <div><div class="label">Diesel</div><div class="num" style="font-size:17px">${r.fuel.litres} L</div><div class="muted">${inr(r.fuel.cost)} @ ₹${r.fuel.price}</div></div>
@@ -427,21 +485,12 @@ export async function mount(root, params) {
     $('#a-gmaps', actions).href = `https://www.google.com/maps/dir/?api=1&origin=${S.from.lat},${S.from.lon}&destination=${S.to.lat},${S.to.lon}&waypoints=${encodeURIComponent(vias)}&travelmode=driving`;
   }
 
-  function selectRoute(i) {
+  function selectRoute(i, pick) {
     S.sel = i;
-    $$('.route-card', scroll).forEach((c) => {
-      const on = +c.dataset.i === i;
-      c.classList.toggle('sel', on);
-      c.querySelector('.swatch').style.background = on ? 'var(--coral)' : 'var(--line-2)';
-    });
-    const r = S.result.routes[i];
-    const tb = $('#tabs', scroll);
-    if (tb) {
-      tb.querySelector('[data-tab="hazards"]').textContent = `Hazards${r.hazards.length ? ` (${r.hazards.length})` : ''}`;
-      tb.querySelector('[data-tab="bridges"]').textContent = `Bridges (${r.bridges.count})`;
-    }
-    renderTab();
-    renderActions();
+    S.pick = pick || PICKS.find(([t]) => S.result.routes[i].tags.includes(t))?.[0] || null;
+    const y = scroll.scrollTop;
+    renderResults();
+    scroll.scrollTop = y;
     drawRoutes(false);
   }
 
@@ -469,13 +518,36 @@ export async function mount(root, params) {
     const sel = R.routes[S.sel];
     setData(map, 'alts', fc(R.routes.filter((_, i) => i !== S.sel).map((r) => ({ type: 'Feature', properties: { id: r.id }, geometry: { type: 'LineString', coordinates: r.coords } }))));
     setData(map, 'sel', riskSegments(sel));
+    drawLabels(R);
     setData(map, 'bridges', fc((sel.bridges.list || []).map((b) => ({ type: 'Feature', properties: { limit: !!(b[4] && b[4] < R.request.weightT), name: b[5] || 'Bridge' }, geometry: { type: 'Point', coordinates: [b[1], b[2]] } }))));
     setVisible(map, 'bridges', S.layers.bridges);
     if (map.getLayer('corridors')) { map.setPaintProperty('corridors', 'line-opacity', 0.18); map.setPaintProperty('corridors-casing', 'line-opacity', 0.2); }
     if (fit) map.fitBounds(lineBounds(R.routes.flatMap((r) => r.coords)), { padding: window.innerWidth < 860 ? 30 : 70, duration: 700 });
   }
 
+  /** A clickable time bubble on each route, placed where that road is furthest from the others. */
+  let labels = [];
+  function drawLabels(R) {
+    labels.forEach((m) => m.remove());
+    const pts = R.routes.map((r) => { const cum = r._cum || (r._cum = cumulativeKm(r.coords)); return Array.from({ length: 40 }, (_, k) => pointAtKm(r.coords, cum, cum.at(-1) * (0.15 + (0.7 * k) / 39))); });
+    const d2 = (a, b) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2;
+    labels = R.routes.map((r, i) => {
+      let at = pts[i][20], best = -1;
+      if (R.routes.length > 1) for (const p of pts[i]) { const m = Math.min(...pts.flatMap((o, j) => (j === i ? [] : o.map((q) => d2(p, q))))); if (m > best) { best = m; at = p; } }
+      const el = document.createElement('button'), n = names(r);
+      el.type = 'button';
+      el.className = `rt-label${i === S.sel ? ' on' : ''}${r.blocked ? ' blocked' : ''}`;
+      el.innerHTML = `${r.blocked ? '<b>Blocked</b>' : n.length ? `<b>${n.length === 3 ? 'Balanced · Fastest · Safest' : n.join(' · ')}</b>` : ''}<span class="num">${fmtDur(r.etaMin)}</span>`;
+      el.addEventListener('click', (e) => { e.stopPropagation(); selectRoute(i); });
+      const m = new Marker({ element: el, anchor: 'bottom', offset: [0, -8] }).setLngLat(at).addTo(map);
+      if (i === S.sel) el.style.zIndex = 3;
+      return m;
+    });
+  }
+
   function clearRoutes() {
+    labels.forEach((m) => m.remove());
+    labels = [];
     if (!map.getSource('alts')) return;
     if (map.getLayer('corridors')) { map.setPaintProperty('corridors', 'line-opacity', 0.55); map.setPaintProperty('corridors-casing', 'line-opacity', 0.85); }
     setData(map, 'alts', fc());
@@ -543,7 +615,11 @@ export async function mount(root, params) {
   // ——— start ———
   renderForm();
   map.ready.then(drawOD);
-  if (S.from && S.to && params.get('go') === '1') plan();
+  if (S.from && S.to && params.get('go') === '1') {
+    // the same trip planned moments ago (theme switch, back button): show it again without a new request
+    if (lastPlan && lastPlan.url === tripUrl(true) && Date.now() - lastPlan.at < 5 * 60e3) show(lastPlan.result);
+    else plan();
+  }
 
   return () => { alive = false; clearInterval(hzTimer); hzLayer.clear(); map.remove(); };
 }

@@ -4,9 +4,12 @@ import { attachPlaceInput } from '../lib/placeInput.js';
 import { createMap, installCorridors, corridorFeatures, setData, installAlerts, alertFeatures } from '../map/map.js';
 import { HazardLayer } from '../map/markers.js';
 import { QUICK_TRIPS, NODE_BY_ID } from '../../shared/places.js';
+import { store } from '../lib/store.js';
+import { VEHICLES } from '../../shared/risk.js';
 import { REPO_URL } from '../lib/config.js';
-import { esc, ago, fmtDur, riskHex } from '../lib/format.js';
+import { esc, ago } from '../lib/format.js';
 import { toast } from '../lib/ui.js';
+import { reliefHTML, mountRelief } from './relief.js';
 
 const STEPS = [
   ['Data collection', 'Hourly weather for 72 h back and 72 h ahead, official CAP alerts, satellite-detected events, earthquakes and driver reports.', 'Open-Meteo · NDMA SACHET · NASA EONET · GDACS · USGS'],
@@ -17,7 +20,10 @@ const STEPS = [
   ['Driver applications', 'Turn-by-turn voice guidance, hazard reporting, offline routing in dead zones and a dead-man switch for stranded vehicles.', 'PWA · Web Speech · Geolocation'],
 ];
 
+const VEHICLE_PICKS = [['car', 'Car', 'car'], ['lcv', 'Light truck', 'package'], ['truck', '2-axle truck', 'truck'], ['multi', 'Multi-axle', 'truck'], ['tanker', 'Tanker', 'fuel'], ['bus', 'Bus', 'bus']];
+
 export async function mount(root) {
+  const veh = { id: VEHICLES[store.settings.vehicle] ? store.settings.vehicle : 'truck', weightT: store.settings.weightT };
   root.innerHTML = `
   <div class="home">
     <section class="wrap hero">
@@ -32,6 +38,11 @@ export async function mount(root) {
           <div class="slot"><span class="glyph">${icon('dot', 'icon-sm')}</span><div style="min-width:0;flex:1"><small>Starting from</small><input id="h-from" placeholder="Guwahati, Assam" /></div></div>
           <div class="slot"><span class="glyph" style="color:var(--coral)">${icon('pin', 'icon-sm')}</span><div style="min-width:0;flex:1"><small>Destination</small><input id="h-to" placeholder="Imphal, Manipur" /></div></div>
           <button class="btn btn-primary btn-lg" type="submit">Find live routes ${icon('nav', 'icon-sm')}</button>
+          <fieldset class="veh-pick">
+            <legend>Vehicle</legend>
+            ${VEHICLE_PICKS.map(([id, label, ic]) => `<label><input type="radio" name="veh" value="${id}" ${id === veh.id ? 'checked' : ''}><span>${icon(ic, 'icon-sm')}${label}</span></label>`).join('')}
+            <span class="veh-wt"><label for="h-wt">Loaded weight</label><input id="h-wt" class="num" type="number" min="0.5" max="60" step="0.5" value="${veh.weightT}"> t</span>
+          </fieldset>
         </form>
         <div class="quick"><span class="label">Popular runs</span>${QUICK_TRIPS.map(([a, b]) => `<button class="chip" data-q="${a}-${b}">${NODE_BY_ID[a].name} → ${NODE_BY_ID[b].name}</button>`).join('')}</div>
       </div>
@@ -54,7 +65,9 @@ export async function mount(root) {
       ${['Corridors monitored', 'Official alerts', 'Driver reports (12 h)', 'Corridors needing caution', 'Wettest corridor · next 24 h'].map((l) => `<div class="stat"><div class="eyebrow">${l}</div><div class="v">—</div><div class="s">&nbsp;</div></div>`).join('')}
     </div></section>
 
-    <section class="section wrap" id="how">
+    ${reliefHTML()}
+
+    <section class="section wrap" id="how" style="padding-top:0">
       <div class="section-head">
         <h2>From raw signals to a route you can trust.</h2>
         <p>ResiliRoute turns weather, official warnings, terrain and what other drivers are seeing into a single cost for every kilometre — then finds the route with the best balance of time and safety.</p>
@@ -89,14 +102,6 @@ export async function mount(root) {
       </div>
     </section>
 
-    <section class="section wrap" style="padding-top:0">
-      <div class="section-head">
-        <h2>Right now on the North East's corridors.</h2>
-        <a class="btn" href="/ops" data-link>Open live operations ${icon('right', 'icon-sm')}</a>
-      </div>
-      <div class="board" id="board"><div class="empty">Loading live corridor status…</div></div>
-    </section>
-
     <footer class="footer"><div class="wrap">
       <div class="cols">
         <div>
@@ -129,8 +134,12 @@ export async function mount(root) {
   const sel = { from: null, to: null };
   attachPlaceInput(root.querySelector('#h-from'), { onSelect: (p) => (sel.from = p) });
   attachPlaceInput(root.querySelector('#h-to'), { onSelect: (p) => (sel.to = p) });
+  const wt = root.querySelector('#h-wt');
+  const saveVeh = () => store.saveSettings({ vehicle: veh.id, weightT: veh.weightT });
+  root.querySelectorAll('[name="veh"]').forEach((r) => r.addEventListener('change', () => { veh.id = r.value; veh.weightT = VEHICLES[r.value].gvw; wt.value = veh.weightT; saveVeh(); }));
+  wt.addEventListener('change', () => { veh.weightT = Math.min(60, Math.max(0.5, +wt.value || VEHICLES[veh.id].gvw)); wt.value = veh.weightT; saveVeh(); });
   const go = (from, to) => {
-    const q = new URLSearchParams({ from: `${from.lat.toFixed(5)},${from.lon.toFixed(5)},${from.label}`, to: `${to.lat.toFixed(5)},${to.lon.toFixed(5)},${to.label}`, go: '1' });
+    const q = new URLSearchParams({ from: `${from.lat.toFixed(5)},${from.lon.toFixed(5)},${from.label}`, to: `${to.lat.toFixed(5)},${to.lon.toFixed(5)},${to.label}`, v: veh.id, w: veh.weightT, go: '1' });
     window.__navigate(`/plan?${q}`);
   };
   root.querySelector('#hero-form').addEventListener('submit', (e) => {
@@ -163,7 +172,8 @@ export async function mount(root) {
   };
   load().catch(() => {});
   const timer = setInterval(() => load().catch(() => {}), 5 * 60e3);
-  return () => { alive = false; clearInterval(timer); map.remove(); };
+  const closeRelief = mountRelief(root);
+  return () => { alive = false; closeRelief(); clearInterval(timer); map.remove(); };
 }
 
 function paintStats(root, status, hz) {
@@ -190,17 +200,4 @@ function paintStats(root, status, hz) {
     set(1, hz.official.length, hz.official.length ? `${[...new Set(hz.official.map((a) => a.event))].slice(0, 2).join(', ')}` : 'NDMA SACHET · none active');
     set(2, hz.crowd.length, hz.crowd.length ? `${hz.crowd.filter((r) => r.type === 'blocked').length} blockages` : 'No live driver reports');
   }
-  // board
-  const board = root.querySelector('#board');
-  if (!status?.links) { board.innerHTML = `<div class="empty">${icon('offline')}Live status unavailable right now.</div>`; return; }
-  const rows = status.links.slice().sort((a, b) => Math.max(b.riskNow, b.riskPeak) - Math.max(a.riskNow, a.riskPeak)).slice(0, 8);
-  board.innerHTML = `<div class="board-row head"><div>Corridor</div><div>Status</div><div>Risk now</div><div>Peak 24 h</div><div>Rain 72 h</div><div>Typical time</div></div>` +
-    rows.map((l) => `<div class="board-row">
-      <div><div class="name">${esc(l.label)}</div><div class="sub">${esc(l.a)} → ${esc(l.b)} · ${l.refs.join(' / ') || 'State roads'} · ${l.km} km</div></div>
-      <div><span class="badge badge-${l.status.id}">${l.status.label}</span></div>
-      <div class="num">${l.riskNow}<div class="meter"><span style="width:${l.riskNow}%;background:${riskHex(l.riskNow)}"></span></div></div>
-      <div class="num">${l.riskPeak}</div>
-      <div class="num">${l.rain72} mm</div>
-      <div class="num">${fmtDur(l.min)}</div>
-    </div>`).join('');
 }

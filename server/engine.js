@@ -11,6 +11,7 @@
 
 import network from './data/network.js';
 import bridgesData from './data/bridges.js';
+import borders from './data/borders.js';
 import { CorridorGraph } from '../shared/network.js';
 import { cumulativeKm, sampleLine, nearestOnLine, haversineKm, GridIndex, pointInRing, bboxOf, overlapRatio, simplify, inBbox, decodePolyline } from '../shared/geo.js';
 import {
@@ -110,18 +111,70 @@ async function generateCandidates(from, to, blocked) {
     const err = settled.find((s) => s.status === 'rejected');
     throw new RouteError(err ? 'Road routing service is unreachable right now — try again, or use offline mode.' : 'No drivable road found between these points.', err ? 503 : 404);
   }
-  // drop detours that loop (>1.8× shortest) and near-duplicates
-  all.sort((a, b) => a.route.duration - b.route.duration);
-  const minDist = Math.min(...all.map((c) => c.route.distance));
+  const domestic = all.filter((c) => !leavesIndia(c.route) && (c.src === 'direct' || !doublesBack(c.route.geometry.coordinates)));
+  // drop long detours (>1.8× shortest) and near-duplicates
   const kept = [];
-  for (const c of all) {
-    if (c.route.distance > minDist * 1.8 && kept.length) continue;
-    c.simple = simplify(c.route.geometry.coordinates, 0.002);
-    const dup = kept.some((k) => overlapRatio(c.simple, k.simple, 1.2) > 0.88 && overlapRatio(k.simple, c.simple, 1.2) > 0.88);
-    if (!dup) kept.push(c);
-    if (kept.length >= 4) break;
+  const consider = (list, maxDetour, maxOverlap) => {
+    const minDist = Math.min(...[...kept, ...list].map((c) => c.route.distance));
+    for (const c of list.sort((a, b) => a.route.duration - b.route.duration)) {
+      if (kept.length >= 4) break;
+      if (c.route.distance > minDist * maxDetour && kept.length) continue;
+      c.simple = simplify(c.route.geometry.coordinates, 0.002);
+      if (kept.some((k) => overlapRatio(c.simple, k.simple, 1.2) > maxOverlap && overlapRatio(k.simple, c.simple, 1.2) > maxOverlap)) continue;
+      kept.push(c);
+    }
+  };
+  if (domestic.length) consider(domestic, 1.8, 0.88);
+
+  // Fewer than three ways found: look for other highways between the two places. Try points on corridors
+  // the current routes miss, then points to either side of the direct line.
+  if (kept.length < 3) {
+    const D = haversineKm(from, to);
+    const lines = kept.map((k) => ({ line: k.simple, cum: cumulativeKm(k.simple) }));
+    const gap = (p) => Math.min(...lines.map((l) => nearestOnLine(p, l.line, l.cum).km));
+    const detour = (p) => (haversineKm(from, p) + haversineKm(p, to)) / D;
+    const tries = [];
+    const add = (p) => { if (tries.length < 6 && tries.every((t) => haversineKm(t, p) > D * 0.12)) tries.push(p); };
+    network.links.filter((l) => !blocked.has(l.id)).flatMap((l) => l.wx).filter((p) => detour(p) < 1.4 && gap(p) > Math.max(4, D * 0.04))
+      .sort((a, b) => detour(a) - detour(b)).slice(0, 40).forEach((p) => { if (tries.length < 4) add(p); });
+    const k = Math.cos((from[1] * Math.PI) / 180), dx = (to[0] - from[0]) * k, dy = to[1] - from[1];
+    for (const f of [0.2, -0.2]) add([(from[0] + to[0]) / 2 - (dy * f) / k, (from[1] + to[1]) / 2 + dx * f]);
+    const more = (await Promise.allSettled(tries.map((p) => osrmRoutes([from, p, to])))).flatMap((s) => (s.status === 'fulfilled' ? s.value.slice(0, 1) : []));
+    const found = more.filter((r) => !leavesIndia(r) && !doublesBack(r.geometry.coordinates)).map((route) => ({ route, src: 'explore' }));
+    if (found.length) consider(found, 1.6, 0.8);
   }
+  if (!kept.length) throw new RouteError('The only road found between these places crosses an international border, so it cannot be used.', 404);
   return kept;
+}
+
+const borderRings = Object.values(borders).flat().map((ring) => ({ ring, box: bboxOf(ring), cum: cumulativeKm(ring) }));
+/**
+ * True when a route really crosses into a neighbouring country. Highways here run along border rivers and
+ * the border data is only good to about 2.6 km, so a crossing has to go more than 3 km deep, or use a
+ * Bangladeshi road number (N2, R220, Z1202).
+ */
+function leavesIndia(route) {
+  let abroad = 0;
+  for (const s of (route.legs || []).flatMap((l) => l.steps)) if (/(^|;)\s*[NRZ]\s?\d+/.test(s.ref || '')) abroad += s.distance;
+  if (abroad > 1500) return true;
+  let deep = 0;
+  for (const { coord } of sampleLine(simplify(route.geometry.coordinates, 0.001), 2)) {
+    for (const b of borderRings) if (inBbox(coord, b.box) && pointInRing(coord, b.ring) && nearestOnLine(coord, b.ring, b.cum).km > 3) deep++;
+    if (deep >= 2) return true;
+  }
+  return false;
+}
+
+/** True when a route drives out and comes back along the same road just to touch a via-point. */
+function doublesBack(coords) {
+  const step = 0.3, pts = sampleLine(simplify(coords, 0.0005), step);
+  const grid = new GridIndex(0.01);
+  let km = 0;
+  for (const p of pts) {
+    if (grid.near(p.coord[0], p.coord[1], 0.004).some((q) => p.km - q.km > 4 && haversineKm(p.coord, q.coord) < 0.22)) km += step;
+    grid.insert(p.coord[0], p.coord[1], p);
+  }
+  return km > Math.max(3, pts.at(-1).km * 0.015);
 }
 
 // ——— 2a. static per-km analysis (terrain, alerts, reports, bridges) ———
@@ -325,6 +378,8 @@ const fmtDur = (min) => {
   return h ? `${h} h ${m} min` : `${m} min`;
 };
 
+const max = (a) => Math.round(Math.max(0, ...a) * 10) / 10;
+
 function present(c, A, S, ctx, traffic) {
   const { vehicle, cargo, clockH, departMs, from, to, fuelPrice } = ctx;
   const eta = S.etaMin;
@@ -372,6 +427,13 @@ function present(c, A, S, ctx, traffic) {
     traffic: traffic ? { provider: 'tomtom', liveDelayMin: Math.round(traffic.delayMin), typicalDelayMin: Math.round(traffic.historicMin - traffic.freeMin), sections: traffic.sections } : { provider: 'pattern', liveDelayMin: Math.round(S.trafficMin) },
     score: S.score, risk: riskLabel(S.score), blocked: S.blocked,
     components: Object.fromEntries(Object.entries(S.comps).map(([k, v]) => [k, { ...v, label: COMPONENT_LABELS[k] }])),
+    // the measured values behind the risk, so a zero can be explained
+    conditions: {
+      rain24: max(S.segs.map((s) => s.w.rain24)), rainNow: max(S.segs.map((s) => s.w.intensity)),
+      visibility: S.segs.some((s) => s.w.visibility != null) ? Math.min(...S.segs.map((s) => s.w.visibility ?? Infinity)) : null,
+      gust: S.segs.some((s) => s.w.gust != null) ? max(S.segs.map((s) => s.w.gust ?? 0)) : null,
+      nightHillKm: Math.round(S.segs.reduce((t, s, i) => t + (s.comps.night > 0 && A.segs[i].sus > 0.4 ? s.km : 0), 0)),
+    },
     terrain: A.terrain,
     bridges: {
       count: A.bridgeHits.length, rated: A.bridgeHits.filter((b) => b.maxweight != null).length, violations: A.violations,
@@ -428,7 +490,9 @@ export async function planRoutes(body) {
   const pool = feasible.length ? feasible : routes;
   const rec = pool.reduce((a, b) => (b.cost < a.cost ? b : a));
   const fastest = pool.reduce((a, b) => (b.etaMin < a.etaMin ? b : a));
-  const safest = pool.reduce((a, b) => (b.score < a.score || (b.score === a.score && b.etaMin < a.etaMin) ? b : a));
+  // a one-point difference in risk is noise: among near-equal routes, the quicker one is the safest choice
+  const lowest = Math.min(...pool.map((r) => r.score));
+  const safest = pool.filter((r) => r.score <= lowest + 1).reduce((a, b) => (b.etaMin < a.etaMin ? b : a));
   for (const r of routes) {
     r.tags = [];
     if (r === rec) r.tags.push('recommended');

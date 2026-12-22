@@ -9,25 +9,19 @@ import { mesh } from '../lib/mesh.js';
 import { modal, toast, h, $ } from '../lib/ui.js';
 import { openReport } from '../lib/report.js';
 import { instruction } from './plan.js';
+import { speak, hush, wake as wakeVoice, preload } from '../lib/voice.js';
+import { LINES, maneuverLines, hoursLine } from '../lib/voiceLines.js';
 
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
 // ——— voice ———
-let voice = null;
-function pickVoice() {
-  const vs = speechSynthesis?.getVoices?.() || [];
-  voice = vs.find((v) => v.lang === 'en-IN') || vs.find((v) => v.lang?.startsWith('en')) || null;
+function say(ids, { force = false } = {}) {
+  if (store.settings.voice || force) speak(ids, { urgent: force });
 }
-if ('speechSynthesis' in window) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
-function say(text, { force = false } = {}) {
-  if (!('speechSynthesis' in window) || (!store.settings.voice && !force)) return;
-  const u = new SpeechSynthesisUtterance(text);
-  if (voice) u.voice = voice;
-  u.rate = 1.0;
-  speechSynthesis.speak(u);
-}
+const SAFETY = ['check-in', 'check-ok', 'sos-sent', 'sos-queued', 'sos-seen', 'reroute', 'arrived', 'back', 'report-sent', 'report-saved', 'km-0', 'km-1', 'km-2', 'km-3', 'km-4', 'km-5', ...Object.keys(LINES).filter((k) => k.startsWith('hz-'))];
 
 export function startNavigation({ route, request, onReplan }) {
+  wakeVoice();
   const prevTheme = document.documentElement.dataset.theme;
   const root = h(`<div class="navmode">
     <div class="map" id="nmap"></div>
@@ -163,7 +157,7 @@ export function startNavigation({ route, request, onReplan }) {
       S.simTimer = setTimeout(step, 500);
     };
     step();
-    say('Demo drive started.');
+    say('demo');
   }
   function renderSimBar() {
     $('#m-sim', root).innerHTML = `<div class="hazard-ahead" style="background:var(--surface);color:var(--ink);border:1px solid var(--line);font-size:13.5px;flex-wrap:wrap">
@@ -235,11 +229,11 @@ export function startNavigation({ route, request, onReplan }) {
     $('#m-arrow', root).innerHTML = icon(maneuverIcon(st.type, st.mod));
     $('#m-dist', root).textContent = fmtKm(d);
     $('#m-road', root).textContent = instruction(st);
-    for (const [th, label] of [[2, '2 kilometres'], [0.5, '500 metres'], [0.12, '']]) {
+    for (const [th, zone] of [[2, '2k'], [0.5, '500'], [0.12, 'now']]) {
       const key = `${ni}:${th}`;
       if (d <= th && !S.spoken.has(key) && (th < 2 || d > 1.2)) {
         S.spoken.add(key);
-        say(label ? `In ${label}, ${instruction(st)}` : instruction(st));
+        say(maneuverLines(st, zone));
         break;
       }
     }
@@ -270,7 +264,7 @@ export function startNavigation({ route, request, onReplan }) {
     box.innerHTML = `<div class="hazard-ahead ${next.kind === 'crowd' ? '' : 'warn'}">${icon('alert')}<div style="flex:1"><div>${esc(next.title)} in ${fmtKm(d)}</div><div style="font-size:12.5px;opacity:.85;font-weight:450">${esc(next.source)}${next.detail ? ' · ' + esc(next.detail).slice(0, 90) : ''}</div></div></div>`;
     if (d <= 5 && !S.hazardSpoken.has(next.id)) {
       S.hazardSpoken.add(next.id);
-      say(`Caution. ${next.title} reported ${d < 1 ? 'just ahead' : `in ${Math.round(d)} kilometres`}. Slow down.`);
+      say([LINES[`hz-${next.type}`] ? `hz-${next.type}` : 'hz-official', `km-${d < 0.7 ? 0 : Math.min(5, Math.round(d))}`]);
     }
   }
 
@@ -281,7 +275,7 @@ export function startNavigation({ route, request, onReplan }) {
     if (now - S.stoppedSince < limit) return;
     if (totalKm - S.along < 1) return;
     S.deadmanOpen = true;
-    say('Are you safe? The vehicle has not moved for a while. Tap I am OK, or an S O S will be sent.', { force: true });
+    say('check-in', { force: true });
     if (navigator.vibrate) navigator.vibrate([400, 200, 400, 200, 400]);
     let left = simulated ? 20 : 60;
     modal((box, close) => {
@@ -297,7 +291,7 @@ export function startNavigation({ route, request, onReplan }) {
         if (left <= 0) { clearInterval(tick); close(); S.deadmanOpen = false; sendSOS('No response to dead-man check-in', true); }
       }, 1000);
       const done = (snoozeMin) => { clearInterval(tick); close(); S.deadmanOpen = false; S.deadmanSnoozeUntil = (simulated ? simClock() : Date.now()) + snoozeMin * 60e3; S.stoppedSince = simulated ? simClock() : Date.now(); };
-      box.querySelector('#ok').addEventListener('click', () => { done(30); say('Thank you. Stay safe.'); });
+      box.querySelector('#ok').addEventListener('click', () => { done(30); say('check-ok'); });
       box.querySelector('#halt').addEventListener('click', () => done(120));
       box.querySelector('#help').addEventListener('click', () => { clearInterval(tick); close(); S.deadmanOpen = false; sosDialog(); });
     }, { dismissable: false });
@@ -322,11 +316,11 @@ export function startNavigation({ route, request, onReplan }) {
     S.sos = await mesh.sos({ lat: p.lat, lon: p.lon, tripId, reason, name: st.driverName, vehicleNo: st.vehicleNo, phone: st.emergencyPhone, routeName: route.name, speed: S.speed, auto, demo: !!S.sim });
     stopAckWatch();
     stopAckWatch = mesh.watchAck(S.sos.id, onAck);
-    say(auto ? 'S O S sent to the control room with your location.' : 'S O S sent.', { force: true });
+    say(S.sos.queued ? 'sos-queued' : 'sos-sent', { force: true });
     const sms = st.emergencyPhone ? `sms:${st.emergencyPhone}?body=${encodeURIComponent(`SOS from ResiliRoute: ${reason}. My location: https://maps.google.com/?q=${p.lat.toFixed(5)},${p.lon.toFixed(5)}`)}` : null;
     modal((box, close) => {
-      box.innerHTML = `<div style="text-align:center"><div class="eyebrow" style="color:var(--sev)">SOS sent</div><h3 style="margin-top:8px">Help has been alerted</h3>
-        <p class="sub">${esc(reason)}. Your position ${p.lat.toFixed(5)}, ${p.lon.toFixed(5)} was shared with the control room${navigator.onLine ? '' : ' (queued — it will send as soon as there is any signal)'}.</p>
+      box.innerHTML = `<div style="text-align:center"><div class="eyebrow" style="color:var(--sev)">${S.sos.queued ? 'SOS saved' : 'SOS sent'}</div><h3 style="margin-top:8px">${S.sos.queued ? 'Waiting for signal' : 'The control room has been alerted'}</h3>
+        <p class="sub">${esc(reason)}. Your position ${p.lat.toFixed(5)}, ${p.lon.toFixed(5)} ${S.sos.queued ? 'will be sent the moment there is any signal. If you can, call 112 now' : 'was shared with the control room'}.</p>
         <div id="ackline" class="adv info" style="margin-top:14px;text-align:left">${icon('clock')}<div>Waiting for control-room acknowledgement…</div></div>
         <div class="grid-2" style="margin-top:16px"><a class="btn btn-danger btn-lg" href="tel:112">${icon('phone', 'icon-sm')} Call 112</a>${sms ? `<a class="btn btn-lg" href="${sms}">Message contact</a>` : `<a class="btn btn-lg" href="tel:1033">NHAI 1033</a>`}</div>
         <button class="btn btn-ghost" data-x style="margin-top:10px">Close</button></div>`;
@@ -338,7 +332,7 @@ export function startNavigation({ route, request, onReplan }) {
     const line = document.getElementById('ackline');
     if (line) { line.className = 'adv ok'; line.innerHTML = `${icon('ok')}<div>Control room acknowledged your SOS at ${fmtTime(t)}.</div>`; }
     toast('Control room acknowledged your SOS.', { type: 'ok', ms: 8000 });
-    say('The control room has acknowledged your S O S.', { force: true });
+    say('sos-seen', { force: true });
   }
 
   // ——— trip sharing (heartbeats) ———
@@ -365,7 +359,7 @@ export function startNavigation({ route, request, onReplan }) {
     if (!onReplan || !S.pos) return;
     S.rerouting = true;
     $('#m-road', root).textContent = 'Off route — finding a new route…';
-    say('Recalculating.');
+    say('reroute');
     try {
       const nr = await onReplan(S.pos);
       Object.assign(route, nr);
@@ -393,7 +387,7 @@ export function startNavigation({ route, request, onReplan }) {
   function arrive() {
     if (S.arrived) return;
     S.arrived = true;
-    say('You have arrived at your destination.');
+    say('arrived');
     mesh.tripEnd(tripId, 'arrived');
     modal((box, close) => {
       box.innerHTML = `<div style="text-align:center"><div class="eyebrow">Trip complete</div><h3 style="margin-top:8px">You have arrived</h3><p class="sub">${esc(request.to?.label || 'Destination')} · ${fmtKm(totalKm)}</p><button class="btn btn-primary btn-lg" data-x style="margin-top:18px">Finish</button></div>`;
@@ -409,7 +403,7 @@ export function startNavigation({ route, request, onReplan }) {
     stopAckWatch();
     wake?.release?.().catch(() => {});
     document.removeEventListener('visibilitychange', onVis);
-    speechSynthesis?.cancel?.();
+    hush();
     map.remove();
     root.remove();
     document.body.style.overflow = '';
@@ -433,8 +427,8 @@ export function startNavigation({ route, request, onReplan }) {
   $('#n-voice', root).addEventListener('click', () => {
     store.saveSettings({ voice: !store.settings.voice });
     $('#n-voice', root).innerHTML = icon(store.settings.voice ? 'volume' : 'mute');
-    if (store.settings.voice) say('Voice guidance on.');
-    else speechSynthesis?.cancel?.();
+    if (store.settings.voice) { wakeVoice(); say('back'); }
+    else hush();
   });
   $('#n-more', root).addEventListener('click', settingsDialog);
 
@@ -463,6 +457,8 @@ export function startNavigation({ route, request, onReplan }) {
     });
   }
 
-  say(`Starting route. ${route.name}. ${fmtDur(route.etaMin).replace('h', ' hours').replace('m', ' minutes')}.`);
+  // greet, then fetch what this route needs first and everything else afterwards, for dead zones
+  say(['hello', hoursLine(route.etaMin)]);
+  preload([...SAFETY, 'demo', ...route.steps.flatMap((st) => ['2k', '500', 'now'].flatMap((z) => maneuverLines(st, z)))]).then(() => { if (!S.ended) preload(Object.keys(LINES)); });
   return end;
 }

@@ -54,5 +54,5 @@ export function routeRefs(route) {
   }
   const total = route.distance || 1;
   return [...w.entries()].sort((a, b) => b[1] - a[1]).filter(([, d]) => d / total > 0.08).slice(0, 3)
-    .map(([r]) => r.replace(/^NH\s*-?\s*/i, 'NH ').replace(/^AH\s*/i, 'AH ').replace(/^SH\s*-?\s*/i, 'SH '));
+    .map(([r]) => r.replace(/^NH\s*-?\s*/i, 'NH ').replace(/^AH\s*/i, 'AH ').replace(/^SH\s*-?\s*/i, 'SH ')).filter((r, i, a) => a.indexOf(r) === i);
 }

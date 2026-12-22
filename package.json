@@ -4,7 +4,9 @@
   "private": true,
   "description": "ResiliRoute — disaster-resilient, terrain-aware routing for India's North Eastern Region",
   "type": "module",
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "dev": "vite",
     "build": "vite build",
@@ -15,7 +17,8 @@
   },
   "dependencies": {
     "lucide": "^1.94.0",
-    "maplibre-gl": "^6.23.0"
+    "maplibre-gl": "^6.23.0",
+    "three": "^0.188.0"
   },
   "devDependencies": {
     "vite": "^8.4.5"

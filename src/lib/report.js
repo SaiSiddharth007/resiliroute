@@ -38,7 +38,7 @@ export function openReport({ lat, lon, road = '', onDone, speak } = {}) {
       const res = await mesh.report({ type, lat, lon, note: box.querySelector('#note').value.trim(), road, weightT: Number.isFinite(wt) ? wt : null });
       close();
       toast(res.queued ? 'No signal — report saved and will be shared as soon as you reconnect.' : 'Report shared with drivers and the control room. Thank you.', { type: 'ok', ms: 5000 });
-      speak?.(res.queued ? 'Report saved. It will be shared when signal returns.' : 'Report shared. Thank you.');
+      speak?.(res.queued ? 'report-saved' : 'report-sent');
       onDone?.(res);
     });
   });

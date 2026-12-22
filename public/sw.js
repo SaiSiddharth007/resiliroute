@@ -32,6 +32,11 @@ self.addEventListener('fetch', (e) => {
     e.respondWith(caches.match(req).then((hit) => hit || fetch(req).then((res) => { const copy = res.clone(); caches.open(VERSION).then((c) => c.put(req, copy)); return res; })));
     return;
   }
+  // Recorded voice guidance: cache first, so she keeps talking without signal
+  if (url.origin === location.origin && url.pathname.startsWith('/voice/')) {
+    e.respondWith(caches.match(req).then((hit) => hit || fetch(req).then((res) => { if (res.ok) { const copy = res.clone(); caches.open(VERSION + '-voice').then((c) => c.put(req, copy)); } return res; })));
+    return;
+  }
   // Corridor network & static data: stale-while-revalidate
   if (url.origin === location.origin && url.pathname.startsWith('/data/')) {
     e.respondWith(caches.open(VERSION).then(async (c) => {

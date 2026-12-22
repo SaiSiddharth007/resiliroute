@@ -20,7 +20,6 @@ const DEFAULT_SETTINGS = {
   vehicle: 'truck',
   weightT: 16,
   cargo: 'general',
-  safety: 0.6,
   fuelPrice: 92,
   voice: true,
   shareTrips: true,
